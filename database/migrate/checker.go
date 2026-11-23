@@ -16,9 +16,10 @@ type Checker struct {
 var _ app.Component = (*Checker)(nil)
 
 var (
-	errSchemaBehind  = errors.New("current schema version is below the migration target")
-	errSchemaAhead   = errors.New("current schema version is above the migration target")
-	errSchemaPending = errors.New("schema has unapplied migrations")
+	errSchemaBehind   = errors.New("current schema version is below the migration target")
+	errSchemaAhead    = errors.New("current schema version is above the migration target")
+	errSchemaPending  = errors.New("schema has unapplied migrations")
+	errSchemaMetadata = errors.New("migration metadata is missing or invalid")
 )
 
 // NewChecker constructs a schema checker for a non-nil migration runner.
@@ -44,33 +45,49 @@ func (c *Checker) Check(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("schema check context is required")
 	}
-	// Goose initializes missing metadata even in its inspection methods. Fail
-	// before invoking those methods when the metadata table cannot be read.
-	rows, err := c.runner.db.QueryContext(ctx, "SELECT version_id FROM goose_db_version LIMIT 1")
-	if err != nil {
+	// Provider inspection methods may initialize metadata. Use the dialect
+	// store directly so schema checks can only inspect existing metadata.
+	exists, err := c.runner.store.TableExists(ctx, c.runner.db)
+	if err != nil && !errors.Is(err, errors.ErrUnsupported) {
 		return operationError("check schema metadata failed", err)
 	}
-	for rows.Next() {
+	if err == nil && !exists {
+		return operationError("schema migration metadata is missing", errSchemaMetadata)
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return operationError("read schema metadata failed", err)
-	}
-	current, target, err := c.runner.provider.GetVersions(ctx)
+	// SQLite has no optimized TableExists implementation. Listing existing
+	// history remains read-only and reports missing or unreadable metadata.
+	history, err := c.runner.store.ListMigrations(ctx, c.runner.db)
 	if err != nil {
-		return operationError("read schema metadata versions failed", err)
+		return operationError("read schema migration metadata failed", err)
 	}
+	// Store history is ordered newest first. A later rollback or reapplication
+	// replaces the state of that version in all older entries.
+	applied := make(map[int64]bool, len(history))
+	for _, item := range history {
+		if _, seen := applied[item.Version]; !seen {
+			applied[item.Version] = item.IsApplied
+		}
+	}
+	if !applied[0] {
+		return operationError("schema migration metadata has no applied version zero", errSchemaMetadata)
+	}
+	var current int64
+	for version, isApplied := range applied {
+		if isApplied && version > current {
+			current = version
+		}
+	}
+	target := c.runner.versions[len(c.runner.versions)-1]
 	if current < target {
 		return operationError("database schema is behind migrations", errSchemaBehind)
 	}
 	if current > target {
 		return operationError("database schema is ahead of migrations", errSchemaAhead)
 	}
-	pending, err := c.runner.provider.HasPending(ctx)
-	if err != nil {
-		return operationError("check schema pending or out-of-order migrations failed", err)
-	}
-	if pending {
-		return operationError("database schema has pending migrations", errSchemaPending)
+	for _, version := range c.runner.versions {
+		if !applied[version] {
+			return operationError("database schema has pending or out-of-order migrations", errSchemaPending)
+		}
 	}
 	return nil
 }

@@ -118,6 +118,40 @@ DROP TABLE missing;
 	}
 }
 
+// The newest history entry determines whether a version is applied; stale entries must not win.
+func TestCheckerUsesLatestAppliedHistory(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		history string
+		wantErr string
+	}{
+		{"latest rollback", "INSERT INTO goose_db_version (version_id, is_applied) VALUES (1, 0)", "behind"},
+		{"latest reapply", "INSERT INTO goose_db_version (version_id, is_applied) VALUES (1, 0), (1, 1)", ""},
+		{"unapplied higher version", "INSERT INTO goose_db_version (version_id, is_applied) VALUES (999, 0)", ""},
+		{"missing zero", "DELETE FROM goose_db_version WHERE version_id = 0", "metadata"},
+		{"unapplied zero", "INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, 0)", "metadata"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := startSQLiteSQL(t)
+			runner := newRunner(t, db, migrationFS())
+			if err := runner.Up(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(context.Background(), tt.history); err != nil {
+				t.Fatal(err)
+			}
+			err := newChecker(t, runner).Check(context.Background())
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Check() = %v, want latest applied state to match", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Check() = %v, want %s failure", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 // Applying migrations or writing metadata during a check fails on a read-only handle.
 func TestCheckerWorksWithReadOnlyDatabase(t *testing.T) {
 	db := startSQLiteSQL(t)
@@ -193,6 +227,9 @@ func TestCheckerReportsMetadataErrorsAndInvalidContexts(t *testing.T) {
 func TestCheckerMetadataErrorsAreSafeAndPreserveCauses(t *testing.T) {
 	db := startSQLiteSQL(t)
 	checker := newChecker(t, newRunner(t, db, migrationFS()))
+	if _, err := db.ExecContext(context.Background(), "CREATE TABLE goose_db_version (version_id INTEGER NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
 	err := checker.Check(context.Background())
 	if err == nil || strings.Contains(err.Error(), "no such table") || strings.Contains(err.Error(), "goose_db_version") {
 		t.Fatalf("Check() public error = %v", err)

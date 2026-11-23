@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/pressly/goose/v3"
+	goosedb "github.com/pressly/goose/v3/database"
 )
 
 // Dialect identifies the database's SQL migration dialect.
@@ -30,6 +31,8 @@ const (
 type Runner struct {
 	db       *sql.DB
 	provider *goose.Provider
+	store    goosedb.StoreExtender
+	versions []int64
 }
 
 // NewRunner validates reversible SQL migrations in directory and creates an
@@ -75,7 +78,20 @@ func NewRunner(db *sql.DB, dialect Dialect, migrations fs.FS, directory string) 
 	if err != nil {
 		return nil, operationError("initialize migration provider", err)
 	}
-	return &Runner{db: db, provider: provider}, nil
+	store, err := goosedb.NewStore(gooseDialect, goose.DefaultTablename)
+	if err != nil {
+		return nil, operationError("initialize schema metadata store", err)
+	}
+	readStore, ok := store.(goosedb.StoreExtender)
+	if !ok {
+		return nil, errors.New("schema metadata store must support read-only table inspection")
+	}
+	sources := provider.ListSources()
+	versions := make([]int64, len(sources))
+	for i, source := range sources {
+		versions[i] = source.Version
+	}
+	return &Runner{db: db, provider: provider, store: readStore, versions: versions}, nil
 }
 
 func validateMigrations(migrations fs.FS) error {
