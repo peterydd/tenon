@@ -4,11 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
 
 	"github.com/peterydd/tenon/logging"
 )
+
+type customPayload struct{}
+
+func (customPayload) MarshalJSON() ([]byte, error) {
+	return []byte(`{"password":"custom-private","visible":"ok"}`), nil
+}
 
 func decodeLine(t *testing.T, buffer *bytes.Buffer) map[string]any {
 	t.Helper()
@@ -79,6 +86,39 @@ func TestNewRedactsSensitiveKeysInsideNestedValues(t *testing.T) {
 	}
 	if profile["password"] != "[REDACTED]" || profile["username"] != "peter" {
 		t.Fatalf("nested struct = %#v", profile)
+	}
+}
+
+func TestNewPreservesStandardAnySemanticsWhileRedacting(t *testing.T) {
+	type credentials struct {
+		Password string `json:"password"`
+	}
+	var output bytes.Buffer
+	logger, err := logging.New(&output, logging.Options{Format: logging.FormatJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger.Info("values",
+		slog.Any("error", errors.New("boom")),
+		slog.Any("bytes", []byte{1, 2, 3}),
+		slog.Any("indexed", map[int]credentials{7: {Password: "indexed-private"}}),
+		slog.Any("custom", customPayload{}),
+	)
+	got := decodeLine(t, &output)
+	if got["error"] != "boom" {
+		t.Fatalf("error = %#v, want boom", got["error"])
+	}
+	if got["bytes"] != "AQID" {
+		t.Fatalf("bytes = %#v, want base64 string", got["bytes"])
+	}
+	indexed := got["indexed"].(map[string]any)
+	entry := indexed["7"].(map[string]any)
+	if entry["password"] != "[REDACTED]" {
+		t.Fatalf("indexed map = %#v", indexed)
+	}
+	custom := got["custom"].(map[string]any)
+	if custom["password"] != "[REDACTED]" || custom["visible"] != "ok" {
+		t.Fatalf("custom marshaler = %#v", custom)
 	}
 }
 

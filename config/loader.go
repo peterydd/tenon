@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
@@ -43,7 +44,7 @@ func Load(target any, opts Options) error {
 			return fmt.Errorf("load overrides: %w", err)
 		}
 	}
-	if err := k.Unmarshal("", target); err != nil {
+	if err := decode(k, target); err != nil {
 		return fmt.Errorf("decode configuration: %s", redactConfigError(err.Error(), k.All()))
 	}
 	validate := validator.New(validator.WithRequiredStructEnabled())
@@ -53,23 +54,56 @@ func Load(target any, opts Options) error {
 	return nil
 }
 
+func decode(k *koanf.Koanf, target any) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("decoder panic: %v", recovered)
+		}
+	}()
+	return k.Unmarshal("", target)
+}
+
 func redactConfigError(message string, values map[string]any) string {
 	for key, value := range values {
 		if !isSensitiveKey(key) {
 			continue
 		}
-		var secret string
-		switch typed := value.(type) {
-		case string:
-			secret = typed
-		case []byte:
-			secret = string(typed)
-		}
+		secret := sensitiveString(value)
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[REDACTED]")
 		}
 	}
 	return message
+}
+
+func sensitiveString(value any) string {
+	reflected := reflect.ValueOf(value)
+	for reflected.IsValid() && (reflected.Kind() == reflect.Interface || reflected.Kind() == reflect.Pointer) {
+		if reflected.IsNil() {
+			return ""
+		}
+		reflected = reflected.Elem()
+	}
+	if !reflected.IsValid() {
+		return ""
+	}
+	switch reflected.Kind() {
+	case reflect.String:
+		return reflected.String()
+	case reflect.Slice:
+		if reflected.Type().Elem().Kind() == reflect.Uint8 {
+			return string(reflected.Bytes())
+		}
+	case reflect.Array:
+		if reflected.Type().Elem().Kind() == reflect.Uint8 {
+			buffer := make([]byte, reflected.Len())
+			for index := 0; index < reflected.Len(); index++ {
+				buffer[index] = byte(reflected.Index(index).Uint())
+			}
+			return string(buffer)
+		}
+	}
+	return ""
 }
 
 func isSensitiveKey(key string) bool {

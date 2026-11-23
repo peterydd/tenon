@@ -12,6 +12,10 @@ import (
 
 type rejectingSecret string
 
+type namedSecret string
+
+type namedSecretBytes []byte
+
 func (r *rejectingSecret) UnmarshalText(text []byte) error {
 	return fmt.Errorf("invalid token value %s", text)
 }
@@ -94,5 +98,33 @@ func TestLoadRedactsSensitiveValuesFromDecodeErrors(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "[REDACTED]") {
 		t.Fatalf("Load() error = %v, want redaction marker", err)
+	}
+}
+
+func TestLoadRedactsNamedSensitiveValuesFromDecodeErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   string
+		value any
+		want  string
+	}{
+		{name: "named string", key: "token", value: namedSecret("named-private"), want: "named-private"},
+		{name: "named bytes", key: "private_key", value: namedSecretBytes("bytes-private"), want: "bytes-private"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			type secretConfig struct {
+				Token      rejectingSecret `koanf:"token"`
+				PrivateKey rejectingSecret `koanf:"private_key"`
+			}
+			var got secretConfig
+			err := config.Load(&got, config.Options{Defaults: map[string]any{tc.key: tc.value}})
+			if err == nil {
+				t.Fatal("Load() error = nil")
+			}
+			if strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load() leaked named sensitive value: %v", err)
+			}
+		})
 	}
 }

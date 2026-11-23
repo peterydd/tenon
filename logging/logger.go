@@ -1,12 +1,12 @@
 package logging
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"reflect"
 	"strings"
-	"time"
 )
 
 // Format selects the structured log encoding.
@@ -82,80 +82,70 @@ func sanitizeNestedValue(value any, redacted map[string]struct{}, depth int) any
 	if value == nil {
 		return nil
 	}
-	if depth >= 32 {
-		return "[MAX_DEPTH]"
+	if _, ok := value.(error); ok {
+		return value
 	}
-	return sanitizeReflectValue(reflect.ValueOf(value), redacted, depth)
+	if logValuer, ok := value.(slog.LogValuer); ok {
+		return sanitizeLogValue(logValuer.LogValue(), redacted, depth)
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "[UNSUPPORTED]"
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var normalized any
+	if err := decoder.Decode(&normalized); err != nil {
+		return "[UNSUPPORTED]"
+	}
+	return sanitizeJSONValue(normalized, redacted, depth)
 }
 
-func sanitizeReflectValue(value reflect.Value, redacted map[string]struct{}, depth int) any {
-	if !value.IsValid() {
-		return nil
-	}
+func sanitizeJSONValue(value any, redacted map[string]struct{}, depth int) any {
 	if depth >= 32 {
 		return "[MAX_DEPTH]"
 	}
-
-	switch value.Kind() {
-	case reflect.Interface, reflect.Pointer:
-		if value.IsNil() {
-			return nil
-		}
-		return sanitizeReflectValue(value.Elem(), redacted, depth+1)
-	case reflect.Map:
-		if value.Type().Key().Kind() != reflect.String {
-			return value.Interface()
-		}
-		result := make(map[string]any, value.Len())
-		iterator := value.MapRange()
-		for iterator.Next() {
-			key := iterator.Key().String()
+	switch typed := value.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for key, item := range typed {
 			if isRedactedKey(key, redacted) {
 				result[key] = "[REDACTED]"
 				continue
 			}
-			result[key] = sanitizeReflectValue(iterator.Value(), redacted, depth+1)
+			result[key] = sanitizeJSONValue(item, redacted, depth+1)
 		}
 		return result
-	case reflect.Slice, reflect.Array:
-		result := make([]any, value.Len())
-		for index := 0; index < value.Len(); index++ {
-			result[index] = sanitizeReflectValue(value.Index(index), redacted, depth+1)
+	case []any:
+		result := make([]any, len(typed))
+		for index, item := range typed {
+			result[index] = sanitizeJSONValue(item, redacted, depth+1)
 		}
 		return result
-	case reflect.Struct:
-		if value.Type() == reflect.TypeFor[time.Time]() {
-			return value.Interface()
-		}
-		result := make(map[string]any)
-		typeInfo := value.Type()
-		for index := 0; index < value.NumField(); index++ {
-			fieldInfo := typeInfo.Field(index)
-			if !fieldInfo.IsExported() {
-				continue
-			}
-			name := fieldInfo.Name
-			if tag, ok := fieldInfo.Tag.Lookup("json"); ok {
-				tagName := strings.Split(tag, ",")[0]
-				if tagName == "-" {
-					continue
-				}
-				if tagName != "" {
-					name = tagName
-				}
-			}
-			if isRedactedKey(name, redacted) {
-				result[name] = "[REDACTED]"
-				continue
-			}
-			result[name] = sanitizeReflectValue(value.Field(index), redacted, depth+1)
-		}
-		if len(result) > 0 {
-			return result
-		}
 	}
-	if value.CanInterface() {
-		return value.Interface()
+	return value
+}
+
+func sanitizeLogValue(value slog.Value, redacted map[string]struct{}, depth int) any {
+	value = value.Resolve()
+	if value.Kind() != slog.KindGroup {
+		if value.Kind() == slog.KindAny {
+			return sanitizeNestedValue(value.Any(), redacted, depth+1)
+		}
+		return value.Any()
 	}
-	return nil
+	group := value.Group()
+	result := make(map[string]any, len(group))
+	for _, attr := range group {
+		if isRedactedKey(attr.Key, redacted) {
+			result[attr.Key] = "[REDACTED]"
+			continue
+		}
+		if attr.Value.Kind() == slog.KindAny {
+			result[attr.Key] = sanitizeNestedValue(attr.Value.Any(), redacted, depth+1)
+			continue
+		}
+		result[attr.Key] = attr.Value.Any()
+	}
+	return result
 }
