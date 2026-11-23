@@ -87,7 +87,7 @@ CLI 生成独立的业务仓库。生成后的文件归业务项目所有，后�
 | 日志 | 标准库 `log/slog` | JSON/控制台输出、字段脱敏、Request ID 和 Trace ID 关联 |
 | 配置 | Koanf + Validator | YAML、环境变量和命令行覆盖；启动时严格校验 |
 | HTTP | Gin | 超时、Recovery、Request ID、CORS、访问日志和统一错误响应 |
-| 数据库 | GORM | PostgreSQL 默认、MySQL 可选；连接池、事务和慢查询指标 |
+| 数据库 | GORM | MySQL 默认、PostgreSQL 可选；SQLite 支持本地开发、测试和单机部署；连接池、事务和慢查询指标 |
 | 数据迁移 | Goose | 使用可审查的 SQL 迁移，生产环境不使用 `AutoMigrate` |
 | Trace | OpenTelemetry | OTLP 导出，覆盖 HTTP、GORM 和外部请求 |
 | Metrics | Prometheus | HTTP、数据库连接池和 Go Runtime 指标 |
@@ -170,7 +170,7 @@ tenon doctor
 创建可编译、可测试、可容器化的业务项目。交互选项包括：
 
 - Module 路径。
-- PostgreSQL 或 MySQL。
+- MySQL、PostgreSQL 或 SQLite；MySQL 为默认选项。
 - 是否启用 Identity/RBAC。
 - 是否启用 OpenAPI。
 - 是否生成 Docker Compose。
@@ -289,7 +289,7 @@ Tenon 默认建立日志、指标和 Trace 的关联：
 - 内核使用单元测试覆盖生命周期、启动回滚、配置优先级和错误映射。
 - Gin、GORM 和 OpenTelemetry 适配器使用契约测试保证行为稳定。
 - 生成项目使用 `httptest` 测试 Handler，Service 和 Repository 分层测试。
-- 数据库集成测试通过 Testcontainers 使用真实 PostgreSQL 或 MySQL。
+- 数据库集成测试通过 Testcontainers 使用真实 MySQL 和 PostgreSQL；默认测试使用无需 CGO 的 SQLite 临时数据库。
 - CLI 测试在临时目录生成项目，并执行 `go test ./...` 和 `go vet ./...`。
 - 鉴权重点覆盖 Token 过期、撤销、刷新重放、权限不足、密码升级和时序边界。
 - CI 执行格式检查、静态分析、单元测试、集成测试和迁移校验。
@@ -307,7 +307,7 @@ Tenon 默认建立日志、指标和 Trace 的关联：
 
 Tenon `v0.1.0` 完成时应满足：
 
-1. `tenon new` 能生成一个启用 PostgreSQL 和 Identity 的项目。
+1. `tenon new` 能生成一个启用 MySQL 和 Identity 的项目。
 2. 生成项目可以完成登录、刷新 Token、受 RBAC 保护的示例 CRUD 请求。
 3. 项目同时支持本地运行和 Docker Compose 运行。
 4. 项目暴露 `/livez`、`/readyz` 和 Prometheus 指标端点。
