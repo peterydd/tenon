@@ -66,7 +66,7 @@
 - Consumes: the three reviewed artifacts in `/Users/peterydd/Docs/Codex/2026-11-23/wo/outputs`.
 - Produces: a local Git repository on branch `main` with the approved design and executable plans under version control.
 
-- [ ] **Step 1: Create and initialize the repository**
+- [x] **Step 1: Create and initialize the repository**
 
 Run from `/Users/peterydd/Codes/peterydd`:
 
@@ -78,7 +78,7 @@ git init -b main
 
 Expected: `git branch --show-current` prints `main`.
 
-- [ ] **Step 2: Add the repository ignore rules**
+- [x] **Step 2: Add the repository ignore rules**
 
 Create `.gitignore` with exactly:
 
@@ -92,7 +92,7 @@ coverage.out
 dist/
 ```
 
-- [ ] **Step 3: Store the approved design and plans in the repository**
+- [x] **Step 3: Store the approved design and plans in the repository**
 
 Create `docs/superpowers/specs` and `docs/superpowers/plans`, then copy the reviewed artifacts without changing their content:
 
@@ -111,7 +111,7 @@ After copying, update links inside the repository copies only:
 - The roadmap's foundation link becomes `./2026-11-23-tenon-foundation.md`.
 - The foundation plan's spec link becomes `../specs/2026-11-23-tenon-design.md`.
 
-- [ ] **Step 4: Verify the design record and commit**
+- [x] **Step 4: Verify the design record and commit**
 
 Run:
 
@@ -142,7 +142,7 @@ Expected: all three files are non-empty, `git diff --check` exits `0`, the commi
 - Consumes: only `context`, `errors`, `fmt`, and `time` from the standard library.
 - Produces: `app.Component`, optional `app.Runner`, `app.New(...Option) *App`, `app.WithShutdownTimeout(time.Duration) Option`, and `(*App).Run(context.Context) error`.
 
-- [ ] **Step 1: Initialize the module and write lifecycle tests**
+- [x] **Step 1: Initialize the module and write lifecycle tests**
 
 Create `go.mod`:
 
@@ -307,7 +307,7 @@ func TestStopErrorsAreJoined(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run the lifecycle tests and verify the red state**
+- [x] **Step 2: Run the lifecycle tests and verify the red state**
 
 Run:
 
@@ -317,7 +317,7 @@ go test ./app -run 'TestRun|TestWithShutdown' -count=1
 
 Expected: compilation fails because `app.Component`, `app.New`, `app.NewWithOptions`, and `app.WithShutdownTimeout` do not exist.
 
-- [ ] **Step 3: Define lifecycle interfaces and options**
+- [x] **Step 3: Define lifecycle interfaces and options**
 
 Create `app/component.go`:
 
@@ -367,7 +367,7 @@ func WithShutdownTimeout(timeout time.Duration) Option {
 }
 ```
 
-- [ ] **Step 4: Implement ordered startup, runner monitoring, rollback, and reverse shutdown**
+- [x] **Step 4: Implement ordered startup, runner monitoring, rollback, and reverse shutdown**
 
 Create `app/app.go` with this behavior:
 
@@ -475,7 +475,7 @@ func (a *App) stop(started []Component) error {
 }
 ```
 
-- [ ] **Step 5: Run the package tests including the shutdown deadline case**
+- [x] **Step 5: Run the package tests including the shutdown deadline case**
 
 Run:
 
@@ -485,7 +485,7 @@ go test -race ./app -count=1
 
 Expected: all lifecycle tests pass with no race report.
 
-- [ ] **Step 6: Run repository checks and commit**
+- [x] **Step 6: Run repository checks and commit**
 
 Run:
 
@@ -515,7 +515,7 @@ git commit -m "feat(app): add application lifecycle"
 - Consumes: standard `errors` and `fmt` only.
 - Produces: `apperr.Error`, `apperr.New`, `apperr.Wrap`, and `apperr.As` for later HTTP error encoding.
 
-- [ ] **Step 1: Write failing tests for safe fields and wrapped causes**
+- [x] **Step 1: Write failing tests for safe fields and wrapped causes**
 
 Create `apperr/error_test.go`:
 
@@ -573,13 +573,13 @@ func TestNewRejectsInvalidInput(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run tests and verify they fail because the package is absent**
+- [x] **Step 2: Run tests and verify they fail because the package is absent**
 
 Run: `go test ./apperr -count=1`
 
 Expected: compilation fails because the `apperr` API does not exist.
 
-- [ ] **Step 3: Implement the application error type**
+- [x] **Step 3: Implement the application error type**
 
 Create `apperr/error.go`:
 
@@ -636,7 +636,7 @@ func As(err error) (*Error, bool) {
 }
 ```
 
-- [ ] **Step 4: Verify behavior and commit**
+- [x] **Step 4: Verify behavior and commit**
 
 Run:
 
@@ -670,7 +670,7 @@ git commit -m "feat(apperr): add stable application errors"
 - Consumes: Koanf providers for maps, files, and environment variables; Koanf YAML parser; validator v10.
 - Produces: `config.Options` and `config.Load(target any, opts Options) error`.
 
-- [ ] **Step 1: Add configuration dependencies**
+- [x] **Step 1: Add configuration dependencies**
 
 Run:
 
@@ -685,7 +685,7 @@ go get github.com/go-playground/validator/v10@latest
 
 Expected: `go.mod` and `go.sum` contain pinned resolved versions.
 
-- [ ] **Step 2: Write precedence and validation tests**
+- [x] **Step 2: Write precedence and validation tests**
 
 Create `config/loader_test.go`:
 
@@ -764,13 +764,13 @@ func TestLoadRejectsMissingExplicitYAMLFile(t *testing.T) {
 }
 ```
 
-- [ ] **Step 3: Run tests and verify missing API failures**
+- [x] **Step 3: Run tests and verify missing API failures**
 
 Run: `go test ./config -count=1`
 
 Expected: compilation fails because `config.Options` and `config.Load` do not exist.
 
-- [ ] **Step 4: Implement options and source merging**
+- [x] **Step 4: Implement options and source merging**
 
 Create `config/options.go`:
 
@@ -842,7 +842,7 @@ func Load(target any, opts Options) error {
 }
 ```
 
-- [ ] **Step 5: Verify precedence, validation, and repository checks**
+- [x] **Step 5: Verify precedence, validation, and repository checks**
 
 Run:
 
@@ -856,7 +856,7 @@ go mod tidy -diff
 
 Expected: tests and vet exit `0`; `go mod tidy -diff` produces no output and exits `0`.
 
-- [ ] **Step 6: Commit configuration support**
+- [x] **Step 6: Commit configuration support**
 
 ```bash
 git add go.mod go.sum config
@@ -876,7 +876,7 @@ git commit -m "feat(config): add layered validated configuration"
 - Consumes: standard `context`, `io`, and `log/slog` only.
 - Produces: `logging.New(io.Writer, Options) (*slog.Logger, error)`, context identifier setters, and `logging.FromContext(context.Context, *slog.Logger) *slog.Logger`.
 
-- [ ] **Step 1: Write failing structured logging tests**
+- [x] **Step 1: Write failing structured logging tests**
 
 Create `logging/logger_test.go`:
 
@@ -941,13 +941,13 @@ func TestNewRejectsUnknownFormat(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run tests and verify the package is missing**
+- [x] **Step 2: Run tests and verify the package is missing**
 
 Run: `go test ./logging -count=1`
 
 Expected: compilation fails because the logging API does not exist.
 
-- [ ] **Step 3: Implement typed context correlation fields**
+- [x] **Step 3: Implement typed context correlation fields**
 
 Create `logging/context.go`:
 
@@ -994,7 +994,7 @@ func FromContext(ctx context.Context, base *slog.Logger) *slog.Logger {
 }
 ```
 
-- [ ] **Step 4: Implement logger construction and redaction**
+- [x] **Step 4: Implement logger construction and redaction**
 
 Create `logging/logger.go`:
 
@@ -1059,7 +1059,7 @@ func New(writer io.Writer, opts Options) (*slog.Logger, error) {
 }
 ```
 
-- [ ] **Step 5: Verify logs and commit**
+- [x] **Step 5: Verify logs and commit**
 
 Run:
 
@@ -1090,7 +1090,7 @@ git commit -m "feat(logging): add contextual structured logging"
 - Consumes: standard `context`, `fmt`, and `sync` only.
 - Produces: `health.Check`, `health.Registry`, `health.Report`, `health.StatusUp`, `health.StatusDown`, and methods `Register`, `Liveness`, `Readiness`, and `BeginShutdown`.
 
-- [ ] **Step 1: Write failing health behavior tests**
+- [x] **Step 1: Write failing health behavior tests**
 
 Create `health/registry_test.go`:
 
@@ -1180,13 +1180,13 @@ func TestRegisterAndReadinessAreRaceFree(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run tests and verify the package is absent**
+- [x] **Step 2: Run tests and verify the package is absent**
 
 Run: `go test ./health -count=1`
 
 Expected: compilation fails because the health API does not exist.
 
-- [ ] **Step 3: Implement the concurrency-safe registry**
+- [x] **Step 3: Implement the concurrency-safe registry**
 
 Create `health/registry.go`:
 
@@ -1277,13 +1277,13 @@ func (r *Registry) Readiness(ctx context.Context) Report {
 }
 ```
 
-- [ ] **Step 4: Run cancellation and race coverage**
+- [x] **Step 4: Run cancellation and race coverage**
 
 Run: `go test -race ./health -run 'TestReadinessPassesCanceledContext|TestRegisterAndReadiness' -count=1`
 
 Expected: both tests pass with no race report.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run:
 
@@ -1316,7 +1316,7 @@ git commit -m "feat(health): add readiness registry"
 - Consumes: all public APIs produced by Tasks 1 through 5.
 - Produces: a compiling explicit-wiring example and automated quality gates used by all later phases.
 
-- [ ] **Step 1: Write the compiling foundation example**
+- [x] **Step 1: Write the compiling foundation example**
 
 Create `examples/foundation/main.go`:
 
@@ -1368,7 +1368,7 @@ func main() {
 }
 ```
 
-- [ ] **Step 2: Add CI for both supported Go lines**
+- [x] **Step 2: Add CI for both supported Go lines**
 
 Create `.github/workflows/ci.yml`:
 
@@ -1400,7 +1400,7 @@ jobs:
       - run: git diff --exit-code
 ```
 
-- [ ] **Step 3: Write the foundation README**
+- [x] **Step 3: Write the foundation README**
 
 Create `README.md` with this complete foundation-phase content:
 
@@ -1443,7 +1443,7 @@ go run ./examples/foundation
 Tenon is pre-v1 software. Public APIs may change between minor releases, and every breaking change will include migration notes.
 ````
 
-- [ ] **Step 4: Add GoDoc and run documentation checks**
+- [x] **Step 4: Add GoDoc and run documentation checks**
 
 Add package comments with these exact sentences before the first `package` clause in one file per package:
 
@@ -1467,7 +1467,7 @@ go doc ./health
 
 Expected: every command exits `0` and shows the package's public API without missing-package errors.
 
-- [ ] **Step 5: Run the complete foundation verification**
+- [x] **Step 5: Run the complete foundation verification**
 
 Run:
 
@@ -1487,7 +1487,7 @@ rg -n 'worker started|worker stopped' /tmp/tenon-foundation.log
 
 Expected: the log contains `worker started` before `worker stopped`, and the process exits `0`.
 
-- [ ] **Step 6: Inspect the diff and commit the foundation quality gate**
+- [x] **Step 6: Inspect the diff and commit the foundation quality gate**
 
 Run:
 

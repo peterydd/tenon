@@ -98,9 +98,15 @@ func (a *App) stop(started []Component) error {
 	for index := len(started) - 1; index >= 0; index-- {
 		component := started[index]
 		stopCtx, cancel := context.WithTimeout(context.Background(), a.shutdownTimeout)
-		err := component.Stop(stopCtx)
-		if stopCtx.Err() != nil {
-			err = errors.Join(err, stopCtx.Err())
+		resultCh := make(chan error, 1)
+		go func() {
+			resultCh <- component.Stop(stopCtx)
+		}()
+		var err error
+		select {
+		case err = <-resultCh:
+		case <-stopCtx.Done():
+			err = stopCtx.Err()
 		}
 		cancel()
 		if err != nil {

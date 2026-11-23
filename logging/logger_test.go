@@ -51,6 +51,37 @@ func TestNewRedactsDefaultSensitiveKeysCaseInsensitively(t *testing.T) {
 	}
 }
 
+func TestNewRedactsSensitiveKeysInsideNestedValues(t *testing.T) {
+	type credentials struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	var output bytes.Buffer
+	logger, err := logging.New(&output, logging.Options{Format: logging.FormatJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger.Info("login", slog.Any("payload", map[string]any{
+		"password": "map-private",
+		"profile":  credentials{Username: "peter", Password: "struct-private"},
+	}))
+	got := decodeLine(t, &output)
+	payload, ok := got["payload"].(map[string]any)
+	if !ok {
+		t.Fatalf("payload = %#v", got["payload"])
+	}
+	if payload["password"] != "[REDACTED]" {
+		t.Fatalf("nested map password = %v", payload["password"])
+	}
+	profile, ok := payload["profile"].(map[string]any)
+	if !ok {
+		t.Fatalf("profile = %#v", payload["profile"])
+	}
+	if profile["password"] != "[REDACTED]" || profile["username"] != "peter" {
+		t.Fatalf("nested struct = %#v", profile)
+	}
+}
+
 func TestNewRejectsUnknownFormat(t *testing.T) {
 	if _, err := logging.New(&bytes.Buffer{}, logging.Options{Format: "xml"}); err == nil {
 		t.Fatal("New() error = nil")

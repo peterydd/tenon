@@ -137,6 +137,45 @@ func TestStopUsesConfiguredDeadline(t *testing.T) {
 	}
 }
 
+type contextIgnoringStop struct {
+	name    string
+	release <-chan struct{}
+}
+
+func (c *contextIgnoringStop) Name() string { return c.name }
+
+func (c *contextIgnoringStop) Start(context.Context) error { return nil }
+
+func (c *contextIgnoringStop) Stop(context.Context) error {
+	<-c.release
+	return nil
+}
+
+func TestStopTimeoutContinuesClosingEarlierComponents(t *testing.T) {
+	var mu sync.Mutex
+	events := []string{}
+	release := make(chan struct{})
+	stuck := &contextIgnoringStop{name: "stuck", release: release}
+	regular := &fakeComponent{name: "regular", mu: &mu, events: &events}
+	a, err := app.NewWithOptions(
+		[]app.Component{regular, stuck},
+		app.WithShutdownTimeout(20*time.Millisecond),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = a.Run(ctx)
+	close(release)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run() error = %v, want deadline exceeded", err)
+	}
+	if !reflect.DeepEqual(events, []string{"start:regular", "stop:regular"}) {
+		t.Fatalf("events = %v, want regular component stopped", events)
+	}
+}
+
 func TestStopErrorsAreJoined(t *testing.T) {
 	var mu sync.Mutex
 	events := []string{}

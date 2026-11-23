@@ -44,11 +44,42 @@ func Load(target any, opts Options) error {
 		}
 	}
 	if err := k.Unmarshal("", target); err != nil {
-		return fmt.Errorf("decode configuration: %w", err)
+		return fmt.Errorf("decode configuration: %s", redactConfigError(err.Error(), k.All()))
 	}
 	validate := validator.New(validator.WithRequiredStructEnabled())
 	if err := validate.Struct(target); err != nil {
-		return fmt.Errorf("validate configuration: %w", err)
+		return fmt.Errorf("validate configuration: %s", redactConfigError(err.Error(), k.All()))
 	}
 	return nil
+}
+
+func redactConfigError(message string, values map[string]any) string {
+	for key, value := range values {
+		if !isSensitiveKey(key) {
+			continue
+		}
+		var secret string
+		switch typed := value.(type) {
+		case string:
+			secret = typed
+		case []byte:
+			secret = string(typed)
+		}
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "[REDACTED]")
+		}
+	}
+	return message
+}
+
+func isSensitiveKey(key string) bool {
+	for _, segment := range strings.Split(strings.ToLower(key), ".") {
+		segment = strings.ReplaceAll(segment, "-", "_")
+		if segment == "authorization" || segment == "api_key" || segment == "private_key" ||
+			strings.Contains(segment, "password") || strings.Contains(segment, "secret") ||
+			segment == "token" || strings.HasSuffix(segment, "_token") {
+			return true
+		}
+	}
+	return false
 }

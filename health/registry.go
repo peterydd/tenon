@@ -97,5 +97,10 @@ func (r *Registry) Readiness(ctx context.Context) Report {
 		}
 		report.Checks[name] = CheckResult{Status: status, Err: err}
 	}
+	r.mu.RLock()
+	if r.shuttingDown {
+		report.Status = StatusDown
+	}
+	r.mu.RUnlock()
 	return report
 }

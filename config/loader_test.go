@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,12 @@ import (
 
 	"github.com/peterydd/tenon/config"
 )
+
+type rejectingSecret string
+
+func (r *rejectingSecret) UnmarshalText(text []byte) error {
+	return fmt.Errorf("invalid token value %s", text)
+}
 
 type testConfig struct {
 	HTTP struct {
@@ -68,5 +75,24 @@ func TestLoadRejectsMissingExplicitYAMLFile(t *testing.T) {
 	err := config.Load(&got, config.Options{YAMLFile: filepath.Join(t.TempDir(), "missing.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "load YAML") {
 		t.Fatalf("Load() error = %v", err)
+	}
+}
+
+func TestLoadRedactsSensitiveValuesFromDecodeErrors(t *testing.T) {
+	type secretConfig struct {
+		Token rejectingSecret `koanf:"token"`
+	}
+	var got secretConfig
+	err := config.Load(&got, config.Options{
+		Defaults: map[string]any{"token": "Bearer private"},
+	})
+	if err == nil {
+		t.Fatal("Load() error = nil")
+	}
+	if strings.Contains(err.Error(), "Bearer private") {
+		t.Fatalf("Load() leaked sensitive value: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("Load() error = %v, want redaction marker", err)
 	}
 }

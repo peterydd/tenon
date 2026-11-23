@@ -40,6 +40,30 @@ func TestBeginShutdownMakesReadinessFailWithoutCallingChecks(t *testing.T) {
 	}
 }
 
+func TestReadinessReturnsDownWhenShutdownBeginsDuringCheck(t *testing.T) {
+	r := health.NewRegistry()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	if err := r.Register("database", func(context.Context) error {
+		close(started)
+		<-release
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reportCh := make(chan health.Report, 1)
+	go func() {
+		reportCh <- r.Readiness(context.Background())
+	}()
+	<-started
+	r.BeginShutdown()
+	close(release)
+	report := <-reportCh
+	if report.Status != health.StatusDown {
+		t.Fatalf("Readiness() status = %q, want down", report.Status)
+	}
+}
+
 func TestRegisterRejectsDuplicateName(t *testing.T) {
 	r := health.NewRegistry()
 	check := func(context.Context) error { return nil }
