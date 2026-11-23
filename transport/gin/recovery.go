@@ -21,6 +21,12 @@ func Recovery(logger *slog.Logger) gin.HandlerFunc {
 					slog.String("panic_type", fmt.Sprintf("%T", recovered)),
 					slog.String("stack", string(debug.Stack())),
 				)
+				c.Abort()
+				if c.Writer.Written() {
+					c.Header("Connection", "close")
+					c.Request.Close = true
+					return
+				}
 				writeProblem(c, errors.New("handler panic"))
 			}
 		}()

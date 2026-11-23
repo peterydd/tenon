@@ -1,6 +1,7 @@
 package gintransport
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -22,8 +23,25 @@ func Metrics(metrics *tenonprom.HTTPMetrics) gin.HandlerFunc {
 			if route == "" {
 				route = "unmatched"
 			}
-			metrics.Observe(c.Request.Method, route, c.Writer.Status(), time.Since(started))
+			metrics.Observe(metricMethod(c.Request.Method), route, c.Writer.Status(), time.Since(started))
 		}()
 		c.Next()
+	}
+}
+
+func metricMethod(method string) string {
+	switch method {
+	case http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodConnect,
+		http.MethodOptions,
+		http.MethodTrace:
+		return method
+	default:
+		return "OTHER"
 	}
 }

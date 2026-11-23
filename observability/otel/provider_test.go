@@ -57,6 +57,9 @@ func TestProviderExportsSpansWithResourceAndW3CPropagation(t *testing.T) {
 	if err := provider.Stop(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if err := provider.Stop(context.Background()); err != nil {
+		t.Fatalf("second Stop() error = %v", err)
+	}
 }
 
 func TestProviderRequiredAndDegradedExporterFailure(t *testing.T) {

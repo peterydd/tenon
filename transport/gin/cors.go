@@ -26,8 +26,12 @@ func CORS(cfg CORSConfig) (gin.HandlerFunc, error) {
 		return nil, errors.New("CORS allow origins must not be empty")
 	}
 	for _, origin := range cfg.AllowOrigins {
-		if strings.TrimSpace(origin) == "" {
+		origin = strings.TrimSpace(origin)
+		if origin == "" {
 			return nil, errors.New("CORS allow origins must not contain empty values")
+		}
+		if cfg.AllowCredentials && origin == "*" {
+			return nil, errors.New("CORS wildcard origin must not be used with credentials")
 		}
 	}
 	if len(cfg.AllowMethods) == 0 {

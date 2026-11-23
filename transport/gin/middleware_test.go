@@ -47,6 +47,31 @@ func TestRequestIDPreservesIncomingAndGeneratesMissing(t *testing.T) {
 	}
 }
 
+func TestRequestIDRejectsUntrustedValues(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(gintransport.RequestID())
+	router.GET("/id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
+	for name, incoming := range map[string]string{
+		"invalid character": "tenant/request",
+		"embedded space":    "tenant request",
+		"too long":          strings.Repeat("a", 129),
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/id", nil)
+			request.Header.Set("X-Request-ID", incoming)
+			router.ServeHTTP(recorder, request)
+
+			generated := recorder.Header().Get("X-Request-ID")
+			if generated == incoming || !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(generated) {
+				t.Fatalf("request ID = %q for incoming %q", generated, incoming)
+			}
+		})
+	}
+}
+
 func TestRecoveryReturnsSafeProblemAndLogsStack(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	var output bytes.Buffer
@@ -61,6 +86,22 @@ func TestRecoveryReturnsSafeProblemAndLogsStack(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), "panic recovered") || !strings.Contains(output.String(), "stack") {
 		t.Fatalf("log = %s", output.String())
+	}
+}
+
+func TestRecoveryDoesNotAppendProblemAfterResponseStarted(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var output bytes.Buffer
+	router := gin.New()
+	router.Use(gintransport.Recovery(testLogger(t, &output)))
+	router.GET("/partial", func(c *gin.Context) {
+		c.String(http.StatusOK, "partial")
+		panic("after write")
+	})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/partial", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "partial" {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
 	}
 }
 
@@ -88,6 +129,12 @@ func TestAccessLogContainsBoundedRouteAndRequestID(t *testing.T) {
 func TestCORSValidatesOriginsAndHandlesPreflight(t *testing.T) {
 	if _, err := gintransport.CORS(gintransport.CORSConfig{}); err == nil {
 		t.Fatal("CORS() error = nil for empty origins")
+	}
+	if _, err := gintransport.CORS(gintransport.CORSConfig{
+		AllowOrigins:     []string{"*"},
+		AllowCredentials: true,
+	}); err == nil {
+		t.Fatal("CORS() error = nil for wildcard origin with credentials")
 	}
 	middleware, err := gintransport.CORS(gintransport.CORSConfig{AllowOrigins: []string{"https://admin.example.com"}})
 	if err != nil {

@@ -67,6 +67,9 @@ func run() error {
 
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
+	if err := router.SetTrustedProxies(nil); err != nil {
+		return err
+	}
 	router.Use(
 		gintransport.RequestID(),
 		gintransport.Tracing("tenon-http-example", telemetry.TracerProvider(), telemetry.Propagator()),

@@ -3,6 +3,7 @@ package gintransport_test
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -11,6 +12,28 @@ import (
 
 	gintransport "github.com/peterydd/tenon/transport/gin"
 )
+
+func TestServerStopBeforeRunReleasesListener(t *testing.T) {
+	server, err := gintransport.NewServer(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+		gintransport.ServerConfig{Addr: "127.0.0.1:0"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	address := server.Addr()
+	if err := server.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatalf("listener was not released: %v", err)
+	}
+	listener.Close()
+}
 
 func TestServerServesAndStopsGracefully(t *testing.T) {
 	gin.SetMode(gin.TestMode)

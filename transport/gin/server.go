@@ -93,7 +93,7 @@ func (s *Server) Run(context.Context) error {
 	if listener == nil {
 		return errors.New("HTTP server must be started before Run")
 	}
-	if err := s.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := s.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 		return fmt.Errorf("serve HTTP: %w", err)
 	}
 	return nil
@@ -107,13 +107,21 @@ func (s *Server) Stop(ctx context.Context) error {
 	if listener == nil {
 		return nil
 	}
-	if err := s.server.Shutdown(ctx); err != nil {
-		return fmt.Errorf("shutdown HTTP: %w", err)
-	}
+	shutdownErr := s.server.Shutdown(ctx)
+	closeErr := listener.Close()
 	s.mu.Lock()
-	s.listener = nil
+	if s.listener == listener {
+		s.listener = nil
+	}
 	s.mu.Unlock()
-	return nil
+	var result error
+	if shutdownErr != nil {
+		result = errors.Join(result, fmt.Errorf("shutdown HTTP: %w", shutdownErr))
+	}
+	if closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+		result = errors.Join(result, fmt.Errorf("close HTTP listener: %w", closeErr))
+	}
+	return result
 }
 
 // Addr returns the bound listener address after Start and the configured address before it.
