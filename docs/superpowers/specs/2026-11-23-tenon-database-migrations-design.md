@@ -75,12 +75,14 @@ func (d *Database) HealthCheck(context.Context) error
 func (d *Database) Dialect() string
 ```
 
-`Database` 实现 `app.Component`。`New` 校验配置、使用 `gorm.Config{DisableAutomaticPing: true, TranslateError: true}` 创建 GORM 和底层连接池并安装插件；`Start` 使用带超时的调用方上下文执行唯一的启动 Ping；`Stop` 幂等关闭 `*sql.DB`。构造函数不执行网络 I/O，连接失败由应用生命周期统一处理和回滚。
+`Database` 实现 `app.Component`。`New` 校验配置、使用 `gorm.Config{DisableAutomaticPing: true, TranslateError: false}` 创建 GORM 和底层连接池并安装插件；关闭 GORM 错误转换是为了让原生驱动错误继续留在错误链中，由 `Classify` 提供稳定分类。`Start` 使用带超时的调用方上下文执行唯一的启动 Ping；`Stop` 幂等关闭 `*sql.DB`。
+
+`gorm.Open` 必须执行 Dialector 的初始化逻辑。官方 MySQL 装配通过 `SkipInitializeWithVersion: true` 禁止初始化阶段的 `SELECT VERSION()`，因此 `New` 不执行网络 I/O，连接失败由应用生命周期统一处理和回滚。PostgreSQL 初始化只创建惰性连接池；SQLite 初始化会访问本地数据库文件并查询 SQLite 版本，但不发生网络访问。调用方传入自定义 Dialector 时，必须自行保证其 `Initialize` 不执行网络 I/O。
 
 驱动由调用方明确传入：
 
 ```go
-mysql.Open(dsn)
+mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 postgres.Open(dsn)
 sqlite.Open(path) // CGO-free GORM-compatible driver
 ```
@@ -139,7 +141,7 @@ Tenon 不自动重试事务。死锁、序列化冲突或 SQLite busy/locked 只
 
 ## 6. 数据库错误分类
 
-GORM 启用标准错误转换，Tenon 提供稳定分类：
+Tenon 不启用 GORM 错误转换，以保留驱动原始错误链，并提供稳定分类：
 
 ```go
 type ErrorKind string
@@ -155,7 +157,7 @@ const (
 func Classify(err error) ErrorKind
 ```
 
-分类器识别 GORM 标准错误以及 MySQL、PostgreSQL 和 SQLite 的原生错误类型与错误码。分类不替换或吞掉原错误；Repository 使用 `Classify` 映射业务语义，数据库层不生成 HTTP 状态码。
+分类器识别 GORM 标准错误以及 MySQL、PostgreSQL 和 SQLite 的原生错误类型与错误码，包括 SQLite 的扩展唯一键、主键和外键约束码。分类不替换或吞掉原错误；Repository 使用 `Classify` 映射业务语义，数据库层不生成 HTTP 状态码。
 
 首版只承诺上述五类。检查约束、非空约束、连接失败和语法错误保持 `unknown`，直到出现明确业务需求。
 
@@ -164,6 +166,8 @@ func Classify(err error) ErrorKind
 ### 7.1 Trace
 
 `WithTracerProvider` 使用显式 Provider 安装 `gorm.io/plugin/opentelemetry/tracing` 插件，不修改 OpenTelemetry 全局状态。插件必须同时启用 `WithoutQueryVariables`、`WithoutMetrics` 和 `WithoutServerAddress`，并通过 `WithQueryFormatter` 将 `db.query.text` 限制为大写操作关键字（例如 `SELECT`、`INSERT`）；连接池指标由 Tenon 的 Prometheus 采集器唯一负责。
+
+该插件默认会把 `tx.Error` 文本记录为 OTel exception 和 Span status description。Tenon 必须仅为该插件包装调用方传入的 Provider：保留错误状态和稳定 `ErrorKind`，丢弃原生错误消息与 exception message；包装不得替换全局 Provider，也不得影响应用创建的其他 Span。
 
 数据库 Span 继承请求上下文，记录固定数据库系统、操作类型和低基数表名。默认不记录 DSN、SQL 参数或完整 SQL 文本；查询变量必须关闭。
 
