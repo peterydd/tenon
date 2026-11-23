@@ -17,6 +17,14 @@ func (customPayload) MarshalJSON() ([]byte, error) {
 	return []byte(`{"password":"custom-private","visible":"ok"}`), nil
 }
 
+type marshalingError struct{}
+
+func (marshalingError) Error() string { return "safe error" }
+
+func (marshalingError) MarshalJSON() ([]byte, error) {
+	return []byte(`{"password":"error-private","message":"safe error"}`), nil
+}
+
 func decodeLine(t *testing.T, buffer *bytes.Buffer) map[string]any {
 	t.Helper()
 	var got map[string]any
@@ -119,6 +127,23 @@ func TestNewPreservesStandardAnySemanticsWhileRedacting(t *testing.T) {
 	custom := got["custom"].(map[string]any)
 	if custom["password"] != "[REDACTED]" || custom["visible"] != "ok" {
 		t.Fatalf("custom marshaler = %#v", custom)
+	}
+}
+
+func TestNewRedactsErrorsWithCustomJSON(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := logging.New(&output, logging.Options{Format: logging.FormatJSON})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger.Info("failure", slog.Any("error", marshalingError{}))
+	got := decodeLine(t, &output)
+	errorValue, ok := got["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("error = %#v", got["error"])
+	}
+	if errorValue["password"] != "[REDACTED]" || errorValue["message"] != "safe error" {
+		t.Fatalf("error = %#v", errorValue)
 	}
 }
 

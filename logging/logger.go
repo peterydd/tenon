@@ -83,7 +83,9 @@ func sanitizeNestedValue(value any, redacted map[string]struct{}, depth int) any
 		return nil
 	}
 	if _, ok := value.(error); ok {
-		return value
+		if _, marshalsJSON := value.(json.Marshaler); !marshalsJSON {
+			return value
+		}
 	}
 	if logValuer, ok := value.(slog.LogValuer); ok {
 		return sanitizeLogValue(logValuer.LogValue(), redacted, depth)
