@@ -2,6 +2,7 @@
 package prometheus
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -57,6 +58,24 @@ func NewHTTPMetrics() (*HTTPMetrics, error) {
 		}
 	}
 	return metrics, nil
+}
+
+// Register adds collectors to this instance's existing private registry.
+// Registration is non-transactional: if a collector fails, earlier collectors
+// remain registered and later collectors are not attempted.
+func (m *HTTPMetrics) Register(collectors ...client.Collector) error {
+	if m == nil || m.registry == nil {
+		return errors.New("Prometheus registry is not initialized")
+	}
+	for _, collector := range collectors {
+		if collector == nil {
+			return errors.New("Prometheus collector must not be nil")
+		}
+		if err := m.registry.Register(collector); err != nil {
+			return fmt.Errorf("register Prometheus collector: %w", err)
+		}
+	}
+	return nil
 }
 
 // Handler exposes metrics from this instance's private registry.
