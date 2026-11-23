@@ -163,7 +163,7 @@ func Classify(err error) ErrorKind
 
 ### 7.1 Trace
 
-`WithTracerProvider` 使用显式 Provider 安装 `gorm.io/plugin/opentelemetry/tracing` 插件，不修改 OpenTelemetry 全局状态。
+`WithTracerProvider` 使用显式 Provider 安装 `gorm.io/plugin/opentelemetry/tracing` 插件，不修改 OpenTelemetry 全局状态。插件必须同时启用 `WithoutQueryVariables`、`WithoutMetrics` 和 `WithoutServerAddress`，并通过 `WithQueryFormatter` 将 `db.query.text` 限制为大写操作关键字（例如 `SELECT`、`INSERT`）；连接池指标由 Tenon 的 Prometheus 采集器唯一负责。
 
 数据库 Span 继承请求上下文，记录固定数据库系统、操作类型和低基数表名。默认不记录 DSN、SQL 参数或完整 SQL 文本；查询变量必须关闭。
 
@@ -186,7 +186,10 @@ func Classify(err error) ErrorKind
 
 ```go
 func NewDBStatsCollector(name, dialect string, db *sql.DB) (*DBStatsCollector, error)
+func (m *HTTPMetrics) Register(collectors ...prometheus.Collector) error
 ```
+
+`Register` 将额外采集器加入 `HTTPMetrics` 已有的私有 Registry，使 HTTP、Go Runtime、进程和数据库指标继续由同一个 `/metrics` Handler 暴露；重复注册返回错误。
 
 - 最大、打开、使用中和空闲连接数
 - 连接等待次数和等待时长
