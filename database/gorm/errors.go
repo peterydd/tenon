@@ -12,11 +12,17 @@ import (
 type ErrorKind string
 
 const (
-	ErrorUnknown             ErrorKind = "unknown"
-	ErrorNotFound            ErrorKind = "not_found"
-	ErrorUniqueViolation     ErrorKind = "unique_violation"
+	// ErrorUnknown indicates a nil error or an error with no recognized category.
+	ErrorUnknown ErrorKind = "unknown"
+	// ErrorNotFound indicates that a requested record was not found.
+	ErrorNotFound ErrorKind = "not_found"
+	// ErrorUniqueViolation indicates a duplicate primary key or unique value.
+	ErrorUniqueViolation ErrorKind = "unique_violation"
+	// ErrorForeignKeyViolation indicates a failed foreign key constraint.
 	ErrorForeignKeyViolation ErrorKind = "foreign_key_violation"
-	ErrorRetryable           ErrorKind = "retryable"
+	// ErrorRetryable categorizes lock contention, deadlocks, or serialization
+	// failures; this category does not trigger retries.
+	ErrorRetryable ErrorKind = "retryable"
 )
 
 // Classify inspects GORM sentinels and native driver codes, including wrapped
