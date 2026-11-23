@@ -259,7 +259,7 @@ Use an SDK provider with in-memory exporter. Install `Tracing` then `TraceContex
 
 - [ ] **Step 4: Implement provider lifecycle**
 
-`Config` contains `ServiceName`, `ServiceVersion`, `Environment`, `Endpoint`, `Insecure`, and `Required`. Validate non-empty service name. Build a resource with service and deployment attributes, a batch span processor for OTLP and simple span processor for the injected test exporter, `ParentBased(AlwaysSample())`, and a composite TraceContext+Baggage propagator. Do not mutate OpenTelemetry global providers.
+`Config` contains `ServiceName`, `ServiceVersion`, `Environment`, `Endpoint`, `Insecure`, `Required`, and `Disabled`. Validate non-empty service name. `Disabled` returns an explicit no-op provider without constructing an exporter. Build a resource with service and deployment attributes, a batch span processor for OTLP and simple span processor for the injected test exporter, `ParentBased(AlwaysSample())`, and a composite TraceContext+Baggage propagator. Do not mutate OpenTelemetry global providers.
 
 - [ ] **Step 5: Implement Gin tracing adapter**
 
@@ -267,7 +267,7 @@ Use an SDK provider with in-memory exporter. Install `Tracing` then `TraceContex
 
 - [ ] **Step 6: Add the complete example and documentation**
 
-The example explicitly wires logger, health registry, Prometheus, no-op/test-disabled telemetry, middleware in the order RequestID → Recovery → Tracing → TraceContext → AccessLog → Metrics → CORS → ErrorHandler, health routes, `/metrics`, and `GET /hello`. It runs through `app.New(telemetry, server)` so shutdown stops the server before the exporter, and uses `signal.NotifyContext`. README documents `go run ./examples/http` and the exposed endpoints. Mark roadmap stage 2 completed only after final verification.
+The example explicitly wires logger, health registry, Prometheus, no-op/test-disabled telemetry, middleware in the order RequestID → Tracing → TraceContext → AccessLog → Metrics → CORS → Recovery → ErrorHandler. This nesting lets Recovery write the final 500 before Metrics and AccessLog observe the result. It registers health routes, `/metrics`, and `GET /hello`. It runs through `app.New(telemetry, server, readiness)` so shutdown marks readiness down, then stops the server, then closes the exporter, and uses `signal.NotifyContext`. README documents `go run ./examples/http` and the exposed endpoints. Mark roadmap stage 2 completed only after final verification.
 
 - [ ] **Step 7: Final verification and commit**
 
