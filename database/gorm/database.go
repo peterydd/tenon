@@ -3,7 +3,9 @@ package gormdb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"sync"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/peterydd/tenon/app"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+	"gorm.io/plugin/opentelemetry/tracing"
 )
 
 // Database owns a GORM handle and its underlying SQL connection pool.
@@ -43,7 +46,7 @@ func New(dialector gorm.Dialector, cfg Config, optionFns ...Option) (*Database, 
 	if err != nil {
 		return nil, err
 	}
-	resolvedOptions := options{}
+	resolvedOptions := options{logger: slog.Default(), slowQueryLog: true}
 	for i, optionFn := range optionFns {
 		if optionFn == nil {
 			return nil, fmt.Errorf("database Option %d must not be nil", i)
@@ -68,6 +71,24 @@ func New(dialector gorm.Dialector, cfg Config, optionFns ...Option) (*Database, 
 	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
 	sqlDB.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	sqlDB.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
+	var plugins []gorm.Plugin
+	if resolvedOptions.tracerProvider != nil {
+		plugins = append(plugins, tracing.NewPlugin(
+			tracing.WithTracerProvider(safeTracerProvider{resolvedOptions.tracerProvider}),
+			tracing.WithoutQueryVariables(),
+			tracing.WithoutMetrics(),
+			tracing.WithoutServerAddress(),
+			tracing.WithQueryFormatter(queryOperation),
+		))
+	}
+	if resolvedOptions.slowQueryLog {
+		plugins = append(plugins, slowQueryPlugin{logger: resolvedOptions.logger, threshold: cfg.SlowQueryThreshold})
+	}
+	for _, plugin := range plugins {
+		if err := gormDB.Use(plugin); err != nil {
+			return nil, errors.Join(fmt.Errorf("initialize database plugin %s: %w", plugin.Name(), err), sqlDB.Close())
+		}
+	}
 	return &Database{
 		name: "database:" + cfg.Name, dialect: dialect,
 		gormDB: gormDB, sqlDB: sqlDB, pingTimeout: cfg.PingTimeout,
