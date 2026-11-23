@@ -7,22 +7,31 @@ import (
 	"strings"
 )
 
+// Format selects the structured log encoding.
 type Format string
 
 const (
+	// FormatJSON emits one JSON object per log record.
 	FormatJSON Format = "json"
+	// FormatText emits slog's key-value text representation.
 	FormatText Format = "text"
 )
 
+// Options controls logger encoding, severity, source reporting, and redaction.
 type Options struct {
-	Format     Format
-	Level      slog.Leveler
-	AddSource  bool
+	// Format selects JSON or text output and defaults to JSON.
+	Format Format
+	// Level sets the minimum enabled severity and defaults to Info.
+	Level slog.Leveler
+	// AddSource includes source file information when true.
+	AddSource bool
+	// RedactKeys extends the default case-insensitive sensitive key set.
 	RedactKeys []string
 }
 
 var defaultRedactKeys = []string{"authorization", "password", "secret", "token", "refresh_token"}
 
+// New constructs an independent slog logger that redacts sensitive attributes.
 func New(writer io.Writer, opts Options) (*slog.Logger, error) {
 	if writer == nil {
 		return nil, fmt.Errorf("log writer must not be nil")

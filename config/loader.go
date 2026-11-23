@@ -12,6 +12,7 @@ import (
 	"github.com/knadh/koanf/v2"
 )
 
+// Load merges configured sources into target and validates the decoded value.
 func Load(target any, opts Options) error {
 	if target == nil {
 		return fmt.Errorf("configuration target must not be nil")

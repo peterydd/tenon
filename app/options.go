@@ -7,8 +7,10 @@ import (
 
 const defaultShutdownTimeout = 10 * time.Second
 
+// Option validates and applies application construction settings.
 type Option func(*App) error
 
+// WithShutdownTimeout limits the time allowed for each component to stop.
 func WithShutdownTimeout(timeout time.Duration) Option {
 	return func(a *App) error {
 		if timeout <= 0 {

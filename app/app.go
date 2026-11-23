@@ -7,11 +7,13 @@ import (
 	"time"
 )
 
+// App coordinates an ordered collection of lifecycle components.
 type App struct {
 	components      []Component
 	shutdownTimeout time.Duration
 }
 
+// New constructs an application with the default shutdown timeout.
 func New(components ...Component) *App {
 	return &App{
 		components:      append([]Component(nil), components...),
@@ -19,6 +21,7 @@ func New(components ...Component) *App {
 	}
 }
 
+// NewWithOptions constructs an application and validates every option.
 func NewWithOptions(components []Component, opts ...Option) (*App, error) {
 	a := New(components...)
 	for _, opt := range opts {
@@ -29,10 +32,12 @@ func NewWithOptions(components []Component, opts ...Option) (*App, error) {
 	return a, nil
 }
 
+// Add appends components in startup order.
 func (a *App) Add(components ...Component) {
 	a.components = append(a.components, components...)
 }
 
+// Run starts components, monitors runners, and stops started components in reverse order.
 func (a *App) Run(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("run context must not be nil")

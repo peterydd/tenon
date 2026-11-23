@@ -1,3 +1,4 @@
+// Package logging constructs contextual structured loggers with secret redaction.
 package logging
 
 import (
@@ -13,18 +14,22 @@ const (
 	userIDKey
 )
 
+// WithRequestID returns a context carrying a request correlation identifier.
 func WithRequestID(ctx context.Context, value string) context.Context {
 	return context.WithValue(ctx, requestIDKey, value)
 }
 
+// WithTraceID returns a context carrying a distributed trace identifier.
 func WithTraceID(ctx context.Context, value string) context.Context {
 	return context.WithValue(ctx, traceIDKey, value)
 }
 
+// WithUserID returns a context carrying an authenticated user identifier.
 func WithUserID(ctx context.Context, value string) context.Context {
 	return context.WithValue(ctx, userIDKey, value)
 }
 
+// FromContext enriches base with the correlation identifiers present in ctx.
 func FromContext(ctx context.Context, base *slog.Logger) *slog.Logger {
 	if base == nil {
 		base = slog.Default()
