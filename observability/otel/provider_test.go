@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -15,8 +16,19 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
+type countingExporter struct {
+	sdktrace.SpanExporter
+	shutdownCalls atomic.Int32
+}
+
+func (e *countingExporter) Shutdown(ctx context.Context) error {
+	e.shutdownCalls.Add(1)
+	return e.SpanExporter.Shutdown(ctx)
+}
+
 func TestProviderExportsSpansWithResourceAndW3CPropagation(t *testing.T) {
-	exporter := tracetest.NewInMemoryExporter()
+	memoryExporter := tracetest.NewInMemoryExporter()
+	exporter := &countingExporter{SpanExporter: memoryExporter}
 	provider, err := NewWithExporter(Config{
 		ServiceName:    "tenon-test",
 		ServiceVersion: "v0.1.0",
@@ -35,7 +47,7 @@ func TestProviderExportsSpansWithResourceAndW3CPropagation(t *testing.T) {
 	if carrier.Get("traceparent") == "" {
 		t.Fatal("traceparent was not injected")
 	}
-	spans := exporter.GetSpans()
+	spans := memoryExporter.GetSpans()
 	if len(spans) != 1 {
 		t.Fatalf("exported spans = %d", len(spans))
 	}
@@ -59,6 +71,9 @@ func TestProviderExportsSpansWithResourceAndW3CPropagation(t *testing.T) {
 	}
 	if err := provider.Stop(context.Background()); err != nil {
 		t.Fatalf("second Stop() error = %v", err)
+	}
+	if calls := exporter.shutdownCalls.Load(); calls != 1 {
+		t.Fatalf("exporter Shutdown() calls = %d, want 1", calls)
 	}
 }
 

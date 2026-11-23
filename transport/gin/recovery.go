@@ -23,8 +23,7 @@ func Recovery(logger *slog.Logger) gin.HandlerFunc {
 				)
 				c.Abort()
 				if c.Writer.Written() {
-					c.Header("Connection", "close")
-					c.Request.Close = true
+					// The response is already committed, so preserve it instead of appending a problem body.
 					return
 				}
 				writeProblem(c, errors.New("handler panic"))
