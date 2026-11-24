@@ -21,6 +21,8 @@ type Status struct {
 }
 
 // Status returns independent migration status values ordered by version.
+// Goose may create the metadata table and its initial version-zero row when
+// metadata is missing. Use Checker for strictly read-only startup/readiness checks.
 func (r *Runner) Status(ctx context.Context) ([]Status, error) {
 	if ctx == nil {
 		return nil, errors.New("migration status context is required")

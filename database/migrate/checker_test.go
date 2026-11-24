@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -115,6 +116,82 @@ DROP TABLE missing;
 	}
 	if count != 0 {
 		t.Fatal("checker marked the pending migration applied")
+	}
+}
+
+// Checking only source-to-history membership accepts a binary that silently
+// dropped an applied migration below the current version. Rolled-back entries
+// must remain exempt, and neither Check nor lifecycle Start may write metadata.
+func TestCheckerRejectsAppliedMigrationsMissingFromSources(t *testing.T) {
+	for _, rolledBack := range []bool{false, true} {
+		name := "applied missing source"
+		if rolledBack {
+			name = "rolled back missing source"
+		}
+		t.Run(name, func(t *testing.T) {
+			db := startSQLiteSQL(t)
+			db.SetMaxOpenConns(1)
+			migrations := migrationFS()
+			migrations["sqlite/00002_second.sql"] = &fstest.MapFile{Data: []byte(`-- +goose Up
+CREATE TABLE second (id INTEGER PRIMARY KEY);
+-- +goose Down
+DROP TABLE second;
+`)}
+			migrations["sqlite/00003_gadgets.sql"] = &fstest.MapFile{Data: []byte(gadgetsSQL)}
+			ctx := context.Background()
+			if err := newRunner(t, db, migrations).Up(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if rolledBack {
+				if _, err := db.ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (2, 0)"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			delete(migrations, "sqlite/00002_second.sql")
+			checker := newChecker(t, newRunner(t, db, migrations))
+			type metadataRow struct {
+				id, version int64
+				applied     bool
+				timestamp   string
+			}
+			metadata := func() []metadataRow {
+				t.Helper()
+				rows, err := db.QueryContext(ctx, "SELECT id, version_id, is_applied, tstamp FROM goose_db_version ORDER BY id")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rows.Close()
+				var result []metadataRow
+				for rows.Next() {
+					var row metadataRow
+					if err := rows.Scan(&row.id, &row.version, &row.applied, &row.timestamp); err != nil {
+						t.Fatal(err)
+					}
+					result = append(result, row)
+				}
+				if err := rows.Err(); err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			before := metadata()
+			if _, err := db.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
+				t.Fatal(err)
+			}
+			for name, operation := range map[string]func(context.Context) error{"Check": checker.Check, "Start": checker.Start} {
+				err := operation(ctx)
+				if rolledBack {
+					if err != nil {
+						t.Errorf("%s rejected rolled-back history: %v", name, err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "absent") || errors.Unwrap(err) == nil {
+					t.Errorf("%s() = %v, want wrapped error for applied migration absent from sources", name, err)
+				}
+				if after := metadata(); !reflect.DeepEqual(before, after) {
+					t.Errorf("%s changed migration metadata: before=%v after=%v", name, before, after)
+				}
+			}
+		})
 	}
 }
 

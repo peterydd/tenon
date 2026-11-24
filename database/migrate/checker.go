@@ -19,6 +19,7 @@ var (
 	errSchemaBehind   = errors.New("current schema version is below the migration target")
 	errSchemaAhead    = errors.New("current schema version is above the migration target")
 	errSchemaPending  = errors.New("schema has unapplied migrations")
+	errSchemaUnknown  = errors.New("schema has applied migrations absent from supplied sources")
 	errSchemaMetadata = errors.New("migration metadata is missing or invalid")
 )
 
@@ -39,8 +40,9 @@ func (c *Checker) Start(ctx context.Context) error { return c.Check(ctx) }
 // Stop is a no-op; the caller retains ownership of the database connection pool.
 func (c *Checker) Stop(context.Context) error { return nil }
 
-// Check rejects inaccessible metadata, schema version mismatches, and pending or
-// out-of-order migrations. All inspection uses the caller's context.
+// Check rejects inaccessible metadata, schema version mismatches, pending or
+// out-of-order migrations, and applied versions absent from the supplied sources.
+// All inspection uses the caller's context.
 func (c *Checker) Check(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("schema check context is required")
@@ -84,9 +86,19 @@ func (c *Checker) Check(ctx context.Context) error {
 	if current > target {
 		return operationError("database schema is ahead of migrations", errSchemaAhead)
 	}
+	sources := make(map[int64]struct{}, len(c.runner.versions))
 	for _, version := range c.runner.versions {
+		sources[version] = struct{}{}
 		if !applied[version] {
 			return operationError("database schema has pending or out-of-order migrations", errSchemaPending)
+		}
+	}
+	for version, isApplied := range applied {
+		if version == 0 || !isApplied {
+			continue
+		}
+		if _, exists := sources[version]; !exists {
+			return operationError("database schema has applied migrations absent from sources", errSchemaUnknown)
 		}
 	}
 	return nil

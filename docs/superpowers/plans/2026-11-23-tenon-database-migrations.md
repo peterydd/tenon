@@ -1068,6 +1068,8 @@ Wire explicit logger, disabled/local telemetry, `gormdb.Database`, `migrate.Chec
 
 For a missing widget, call `apperr.Wrap(queryErr, "widget_not_found", http.StatusNotFound, "Widget not found", "The requested widget does not exist")` and pass the result to `gintransport.Abort`. For every other query error, pass the original error to `gintransport.Abort`; the existing `ErrorHandler` returns its fixed `internal_error` problem and never serializes the native cause. Return `{id, name, created_at}` only on success.
 
+Redact HTTP instrumentation error status descriptions as well as database child spans and HTTP responses: otelgin can otherwise serialize original Gin errors into the parent span. Preserve the original Gin error chains, stable error classification/attributes, and request context propagation. Add a recording-provider regression with a sensitive native-error sentinel and verify that no exported span status description, event, or attribute contains it.
+
 Use component order:
 
 ```go

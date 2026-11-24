@@ -184,6 +184,8 @@ func (r *Runner) DownTo(ctx context.Context, version int64) error {
 }
 
 // Version returns the highest migration version recorded in the database.
+// Goose may create the metadata table and its initial version-zero row when
+// metadata is missing. Use Checker for strictly read-only startup/readiness checks.
 func (r *Runner) Version(ctx context.Context) (int64, error) {
 	if ctx == nil {
 		return 0, errors.New("migration version context is required")
