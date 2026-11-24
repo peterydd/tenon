@@ -1,0 +1,150 @@
+//go:build integration
+
+package migrate_test
+
+import (
+	"context"
+	"embed"
+	"testing"
+	"time"
+
+	gormdb "github.com/peterydd/tenon/database/gorm"
+	"github.com/peterydd/tenon/database/migrate"
+	"github.com/testcontainers/testcontainers-go"
+	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+//go:embed testdata/integration/*/*.sql
+var integrationMigrations embed.FS
+
+// Wrong dialect selection, implicit schema changes in Check, or broken Down DDL
+// must fail against each real server, using its own reversible SQL fixture.
+func TestMigrationIntegration(t *testing.T) {
+	for _, dialect := range []migrate.Dialect{migrate.DialectMySQL, migrate.DialectPostgres} {
+		t.Run(string(dialect), func(t *testing.T) {
+			database, err := gormdb.New(integrationDialector(t, dialect), gormdb.Config{Name: "migrations"}, gormdb.WithoutSlowQueryLog())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := database.Stop(context.Background()); err != nil {
+					t.Errorf("cleanup database: %v", err)
+				}
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := database.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			runner, err := migrate.NewRunner(database.SQL(), dialect, integrationMigrations, "testdata/integration/"+string(dialect))
+			if err != nil {
+				t.Fatal(err)
+			}
+			checker, err := migrate.NewChecker(runner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := checker.Check(ctx); err == nil {
+				t.Fatal("Check accepted missing migration metadata")
+			}
+			for _, table := range []string{"goose_db_version", "contract_parents", "contract_children"} {
+				assertIntegrationTable(t, ctx, database.GORM(), dialect, table, 0)
+			}
+			// Version initializes only Goose metadata; the migration remains pending.
+			if version, err := runner.Version(ctx); err != nil || version != 0 {
+				t.Fatalf("initial Version = %d, err = %v", version, err)
+			}
+			if err := checker.Check(ctx); err == nil {
+				t.Fatal("Check accepted a pending migration")
+			}
+			if err := runner.Up(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if version, err := runner.Version(ctx); err != nil || version != 1 {
+				t.Fatalf("Version after Up = %d, err = %v", version, err)
+			}
+			if err := checker.Check(ctx); err != nil {
+				t.Fatalf("Check after Up: %v", err)
+			}
+			for _, table := range []string{"contract_parents", "contract_children"} {
+				assertIntegrationTable(t, ctx, database.GORM(), dialect, table, 1)
+			}
+			// Exercise native generated IDs and the fixture's foreign key.
+			db := database.GORM().WithContext(ctx)
+			if err := db.Exec(`INSERT INTO contract_parents (code) VALUES (?)`, "migration-parent").Error; err != nil {
+				t.Fatal(err)
+			}
+			var parentID int64
+			if err := db.Raw(`SELECT id FROM contract_parents WHERE code = ?`, "migration-parent").Scan(&parentID).Error; err != nil || parentID <= 0 {
+				t.Fatalf("generated parent ID = %d, err = %v", parentID, err)
+			}
+			if err := db.Exec(`INSERT INTO contract_children (parent_id) VALUES (?)`, parentID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Exec(`INSERT INTO contract_children (parent_id) VALUES (?)`, parentID+999).Error; gormdb.Classify(err) != gormdb.ErrorForeignKeyViolation {
+				t.Fatalf("fixture foreign key error = %v, want foreign_key_violation", err)
+			}
+			if err := runner.DownTo(ctx, 0); err != nil {
+				t.Fatal(err)
+			}
+			if version, err := runner.Version(ctx); err != nil || version != 0 {
+				t.Fatalf("Version after DownTo(0) = %d, err = %v", version, err)
+			}
+			for _, table := range []string{"contract_parents", "contract_children"} {
+				assertIntegrationTable(t, ctx, db, dialect, table, 0)
+			}
+			if err := checker.Check(ctx); err == nil {
+				t.Fatal("Check accepted rolled-back schema")
+			}
+		})
+	}
+}
+
+func integrationDialector(t *testing.T, dialect migrate.Dialect) gorm.Dialector {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	switch dialect {
+	case migrate.DialectMySQL:
+		container, err := tcmysql.Run(ctx, "mysql:8.4", tcmysql.WithDatabase("tenon"), tcmysql.WithUsername("tenon"), tcmysql.WithPassword("tenon"))
+		testcontainers.CleanupContainer(t, container)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dsn, err := container.ConnectionString(ctx, "parseTime=true")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
+	case migrate.DialectPostgres:
+		container, err := tcpostgres.Run(ctx, "postgres:17-alpine", tcpostgres.WithDatabase("tenon"), tcpostgres.WithUsername("tenon"), tcpostgres.WithPassword("tenon"), tcpostgres.BasicWaitStrategies())
+		testcontainers.CleanupContainer(t, container)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dsn, err := container.ConnectionString(ctx, "sslmode=disable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return postgres.Open(dsn)
+	default:
+		t.Fatalf("unsupported integration dialect %q", dialect)
+		return nil
+	}
+}
+
+func assertIntegrationTable(t *testing.T, ctx context.Context, db *gorm.DB, dialect migrate.Dialect, table string, want int64) {
+	t.Helper()
+	query := `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?`
+	if dialect == migrate.DialectPostgres {
+		query = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?`
+	}
+	var count int64
+	if err := db.WithContext(ctx).Raw(query, table).Scan(&count).Error; err != nil || count != want {
+		t.Fatalf("table %s count = %d, want %d, err = %v", table, count, want, err)
+	}
+}
