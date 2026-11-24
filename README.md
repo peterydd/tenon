@@ -97,11 +97,27 @@ CGO_ENABLED=0 go build -o /tmp/tenon-db-server ./examples/database/server
 CGO_ENABLED=0 go test ./... -count=1
 ```
 
-Real MySQL and PostgreSQL integration tests require Docker:
+Real MySQL and PostgreSQL integration tests use Testcontainers and Docker by default:
 
 ```bash
 go test -tags=integration ./database/... ./observability/...
 ```
+
+An existing database can be used instead, including instances started with Apple `container`. Set one or both external DSNs; unset dialects continue to use Testcontainers:
+
+```bash
+export TENON_TEST_MYSQL_DSN='tenon:password@tcp(127.0.0.1:13306)/tenon?parseTime=true&loc=UTC'
+export TENON_TEST_POSTGRES_DSN='host=127.0.0.1 port=15432 user=tenon password=password dbname=tenon sslmode=disable'
+go test -tags=integration ./database/gorm -count=1
+```
+
+The integration packages intentionally leave contract tables behind for inspection. Recreate both empty test databases before running `./database/migrate`, then run:
+
+```bash
+go test -tags=integration ./database/migrate ./observability/... -count=1
+```
+
+External credentials remain caller-owned and are never printed by Tenon. Use disposable databases only; the integration suites create and drop schema objects.
 
 ## Packages
 

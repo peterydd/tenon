@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,9 @@ func integrationDialector(t *testing.T, dialect string) gorm.Dialector {
 	defer cancel()
 	switch dialect {
 	case "mysql":
+		if dsn := os.Getenv("TENON_TEST_MYSQL_DSN"); dsn != "" {
+			return mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
+		}
 		container, err := tcmysql.Run(ctx, "mysql:8.4", tcmysql.WithDatabase("tenon"), tcmysql.WithUsername("tenon"), tcmysql.WithPassword("tenon"))
 		testcontainers.CleanupContainer(t, container)
 		if err != nil {
@@ -68,6 +72,9 @@ func integrationDialector(t *testing.T, dialect string) gorm.Dialector {
 		}
 		return mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 	case "postgres":
+		if dsn := os.Getenv("TENON_TEST_POSTGRES_DSN"); dsn != "" {
+			return postgres.Open(dsn)
+		}
 		container, err := tcpostgres.Run(ctx, "postgres:17-alpine", tcpostgres.WithDatabase("tenon"), tcpostgres.WithUsername("tenon"), tcpostgres.WithPassword("tenon"), tcpostgres.BasicWaitStrategies())
 		testcontainers.CleanupContainer(t, container)
 		if err != nil {

@@ -5,6 +5,7 @@ package migrate_test
 import (
 	"context"
 	"embed"
+	"os"
 	"testing"
 	"time"
 
@@ -110,6 +111,9 @@ func integrationDialector(t *testing.T, dialect migrate.Dialect) gorm.Dialector 
 	defer cancel()
 	switch dialect {
 	case migrate.DialectMySQL:
+		if dsn := os.Getenv("TENON_TEST_MYSQL_DSN"); dsn != "" {
+			return mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
+		}
 		container, err := tcmysql.Run(ctx, "mysql:8.4", tcmysql.WithDatabase("tenon"), tcmysql.WithUsername("tenon"), tcmysql.WithPassword("tenon"))
 		testcontainers.CleanupContainer(t, container)
 		if err != nil {
@@ -121,6 +125,9 @@ func integrationDialector(t *testing.T, dialect migrate.Dialect) gorm.Dialector 
 		}
 		return mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 	case migrate.DialectPostgres:
+		if dsn := os.Getenv("TENON_TEST_POSTGRES_DSN"); dsn != "" {
+			return postgres.Open(dsn)
+		}
 		container, err := tcpostgres.Run(ctx, "postgres:17-alpine", tcpostgres.WithDatabase("tenon"), tcpostgres.WithUsername("tenon"), tcpostgres.WithPassword("tenon"), tcpostgres.BasicWaitStrategies())
 		testcontainers.CleanupContainer(t, container)
 		if err != nil {
