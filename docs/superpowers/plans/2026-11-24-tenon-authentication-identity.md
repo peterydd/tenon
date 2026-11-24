@@ -214,7 +214,7 @@ git commit -m "feat(auth): add identity contracts"
 - Consumes: caller passwords as exact byte sequences and an injectable `io.Reader`.
 - Produces: `password.Config`, `password.DefaultConfig`, `password.Option`, `password.WithRandom`, `password.New`, `Hasher.Hash`, `Hasher.Verify`, and `Hasher.NeedsRehash`.
 
-- [ ] **Step 1: Pin the password dependency and preserve the Go directive**
+- [x] **Step 1: Pin the password dependency and preserve the Go directive**
 
 Run:
 
@@ -223,7 +223,7 @@ go get golang.org/x/crypto@v0.58.0
 go mod edit -go=1.26.0
 ```
 
-- [ ] **Step 2: Write failing PHC, bounds, rehash, and entropy tests**
+- [x] **Step 2: Write failing PHC, bounds, rehash, and entropy tests**
 
 Test the literal default PHC prefix, correct/wrong passwords, no trimming or normalization, unique salts, injected entropy failure, malformed field count, wrong algorithm/version, invalid Base64, and every boundary from the spec. Use a low but valid test configuration to keep the suite fast; separately assert `DefaultConfig()` returns `65536,3,2,16,32`.
 
@@ -242,13 +242,13 @@ func TestHashVerifyAndNeedsRehash(t *testing.T) {
 
 Seed fuzzing with valid and malformed PHC strings. Each fuzz call must return without panic, and must reject values outside Memory 8-256 MiB, Iterations 1-10, Parallelism 1-16, Salt/Key 16-64 bytes before calling Argon2id.
 
-- [ ] **Step 3: Verify RED**
+- [x] **Step 3: Verify RED**
 
 Run: `go test ./auth/password -count=1`
 
 Expected: compilation fails because `auth/password` does not exist.
 
-- [ ] **Step 4: Implement strict PHC behavior**
+- [x] **Step 4: Implement strict PHC behavior**
 
 Define:
 
@@ -271,7 +271,7 @@ func (h *Hasher) NeedsRehash(encoded string) (bool, error)
 
 Parse the exact six PHC components with bounded decimal parsing and `base64.RawStdEncoding.Strict()`. Validate parameters and encoded lengths before allocation. Use `subtle.ConstantTimeCompare`; return `(false, nil)` for a well-formed hash with a mismatched password, and a wrapped safe parser error for malformed hashes. Ordinary error text must not include the password, PHC string, salt, or derived key.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run:
 
