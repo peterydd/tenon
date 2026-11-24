@@ -5,10 +5,13 @@ package migrate_test
 import (
 	"context"
 	"embed"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	gormdb "github.com/peterydd/tenon/database/gorm"
 	"github.com/peterydd/tenon/database/migrate"
 	"github.com/testcontainers/testcontainers-go"
@@ -21,6 +24,19 @@ import (
 
 //go:embed testdata/integration/*/*.sql
 var integrationMigrations embed.FS
+
+// Reporting a PostgreSQL parser error directly can expose passwords written
+// with valid whitespace around the key/value delimiter.
+func TestExternalPostgresDialectorRejectsInvalidDSNSafely(t *testing.T) {
+	const secret = "credential-sentinel"
+	dialector, err := externalPostgresDialector("host=127.0.0.1 port=invalid user=tenon password = " + secret + " dbname=tenon sslmode=disable")
+	if err == nil || dialector != nil {
+		t.Fatalf("externalPostgresDialector() = %v, %v; want safe validation error", dialector, err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("externalPostgresDialector() leaked credentials: %v", err)
+	}
+}
 
 // Wrong dialect selection, implicit schema changes in Check, or broken Down DDL
 // must fail against each real server, using its own reversible SQL fixture.
@@ -126,7 +142,11 @@ func integrationDialector(t *testing.T, dialect migrate.Dialect) gorm.Dialector 
 		return mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 	case migrate.DialectPostgres:
 		if dsn := os.Getenv("TENON_TEST_POSTGRES_DSN"); dsn != "" {
-			return postgres.Open(dsn)
+			dialector, err := externalPostgresDialector(dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return dialector
 		}
 		container, err := tcpostgres.Run(ctx, "postgres:17-alpine", tcpostgres.WithDatabase("tenon"), tcpostgres.WithUsername("tenon"), tcpostgres.WithPassword("tenon"), tcpostgres.BasicWaitStrategies())
 		testcontainers.CleanupContainer(t, container)
@@ -142,6 +162,13 @@ func integrationDialector(t *testing.T, dialect migrate.Dialect) gorm.Dialector 
 		t.Fatalf("unsupported integration dialect %q", dialect)
 		return nil
 	}
+}
+
+func externalPostgresDialector(dsn string) (gorm.Dialector, error) {
+	if _, err := pgx.ParseConfig(dsn); err != nil {
+		return nil, errors.New("TENON_TEST_POSTGRES_DSN is invalid")
+	}
+	return postgres.Open(dsn), nil
 }
 
 func assertIntegrationTable(t *testing.T, ctx context.Context, db *gorm.DB, dialect migrate.Dialect, table string, want int64) {

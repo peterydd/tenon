@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	gormdb "github.com/peterydd/tenon/database/gorm"
 	tenonprom "github.com/peterydd/tenon/observability/prometheus"
 	"github.com/testcontainers/testcontainers-go"
@@ -31,6 +32,19 @@ type databaseContract struct {
 	dialect        string
 	createParents  string
 	createChildren string
+}
+
+// Reporting a PostgreSQL parser error directly can expose passwords written
+// with valid whitespace around the key/value delimiter.
+func TestExternalPostgresDialectorRejectsInvalidDSNSafely(t *testing.T) {
+	const secret = "credential-sentinel"
+	dialector, err := externalPostgresDialector("host=127.0.0.1 port=invalid user=tenon password = " + secret + " dbname=tenon sslmode=disable")
+	if err == nil || dialector != nil {
+		t.Fatalf("externalPostgresDialector() = %v, %v; want safe validation error", dialector, err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("externalPostgresDialector() leaked credentials: %v", err)
+	}
 }
 
 // Real drivers must preserve lifecycle, transaction, error and observability contracts.
@@ -73,7 +87,11 @@ func integrationDialector(t *testing.T, dialect string) gorm.Dialector {
 		return mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 	case "postgres":
 		if dsn := os.Getenv("TENON_TEST_POSTGRES_DSN"); dsn != "" {
-			return postgres.Open(dsn)
+			dialector, err := externalPostgresDialector(dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return dialector
 		}
 		container, err := tcpostgres.Run(ctx, "postgres:17-alpine", tcpostgres.WithDatabase("tenon"), tcpostgres.WithUsername("tenon"), tcpostgres.WithPassword("tenon"), tcpostgres.BasicWaitStrategies())
 		testcontainers.CleanupContainer(t, container)
@@ -89,6 +107,13 @@ func integrationDialector(t *testing.T, dialect string) gorm.Dialector {
 		t.Fatalf("unsupported integration dialect %q", dialect)
 		return nil
 	}
+}
+
+func externalPostgresDialector(dsn string) (gorm.Dialector, error) {
+	if _, err := pgx.ParseConfig(dsn); err != nil {
+		return nil, errors.New("TENON_TEST_POSTGRES_DSN is invalid")
+	}
+	return postgres.Open(dsn), nil
 }
 
 func startDatabase(t *testing.T, database *gormdb.Database) {
