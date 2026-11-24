@@ -91,7 +91,7 @@
 - Consumes: `context.Context`, stable UUID strings produced by later tasks, and exact permission strings.
 - Produces: `auth.Credential`, `auth.AccessVerifier`, `auth.Identity`, `auth.IdentityResolver`, `auth.LoginAttempt`, `auth.AttemptLimiter`, `auth.Recorder`, `auth.NopRecorder`, `WithIdentity`, and `IdentityFromContext`.
 
-- [ ] **Step 1: Write failing immutable identity and contract tests**
+- [x] **Step 1: Write failing immutable identity and contract tests**
 
 Create external-package tests that require constructor validation, copied permission input/output, exact matching, independent contexts, and compilable fakes:
 
@@ -119,13 +119,13 @@ func TestIdentityContextIsExplicit(t *testing.T) {
 
 Add cases rejecting nil contexts/identities, empty subject/session, invalid permissions, a permission longer than 128 bytes, and nil interface implementations. Compile fakes for every interface and assert `NopRecorder` accepts the fixed calls without panicking.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `go test ./auth -count=1`
 
 Expected: compilation fails because package `auth` does not exist.
 
-- [ ] **Step 3: Implement the exact public contracts**
+- [x] **Step 3: Implement the exact public contracts**
 
 Use private fields and copy all slices:
 
@@ -182,7 +182,7 @@ type NopRecorder struct{}
 
 Validate nil contexts in public helpers that perform work. `NopRecorder` methods are no-ops and make observability an explicit injected dependency without a nil branch.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
