@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +164,30 @@ func TestVerifyRejectsMalformedClaims(t *testing.T) {
 	}
 }
 
+func TestVerifyRejectsAdditionalClaims(t *testing.T) {
+	m, priv := manager(t)
+	for name, value := range map[string]any{
+		"email":       "secret credential",
+		"status":      "active",
+		"roles":       []string{"admin"},
+		"permissions": []string{"read:any"},
+		"custom":      true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := claims()
+			c[name] = value
+			raw := signed(t, jwt.SigningMethodEdDSA, priv, "new", c)
+			_, err := m.Verify(context.Background(), raw)
+			if err == nil {
+				t.Fatal("accepted additional signed claim")
+			}
+			if strings.Contains(err.Error(), "secret credential") || strings.Contains(err.Error(), raw) {
+				t.Fatalf("verification error leaked claim or token: %v", err)
+			}
+		})
+	}
+}
+
 func TestVerifyRejectsHeaderAndSignatureAttacks(t *testing.T) {
 	m, priv := manager(t)
 	_, otherPriv := keys(t)
@@ -311,5 +336,75 @@ func TestIssuedExpiryMatchesSignedExpiry(t *testing.T) {
 	}
 	if !issued.ExpiresAt.Equal(credential.ExpiresAt()) {
 		t.Fatalf("metadata expiry %v, token expiry %v", issued.ExpiresAt, credential.ExpiresAt())
+	}
+}
+
+func TestNewRejectsConfigWhoseTokensExceedSizeLimit(t *testing.T) {
+	pub, priv := keys(t)
+	cfg := config(pub, priv)
+	cfg.Audiences = make([]string, 16)
+	for i := range cfg.Audiences {
+		cfg.Audiences[i] = fmt.Sprintf("%02d%s", i, strings.Repeat("\"", 254))
+	}
+	c := claims()
+	c["aud"] = cfg.Audiences
+	if raw := signed(t, jwt.SigningMethodEdDSA, priv, "new", c); len(raw) <= 8192 {
+		t.Fatalf("fixture produced only %d bytes", len(raw))
+	}
+	if _, err := New(cfg); err == nil {
+		t.Fatal("accepted config that issues oversized tokens")
+	}
+}
+
+func TestLargeAcceptedConfigIssuesVerifiableToken(t *testing.T) {
+	pub, priv := keys(t)
+	cfg := config(pub, priv)
+	cfg.Audiences = make([]string, 16)
+	for i := range cfg.Audiences {
+		cfg.Audiences[i] = fmt.Sprintf("%02d%s", i, strings.Repeat("a", 254))
+	}
+	m, err := New(cfg, WithClock(func() time.Time { return testNow }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := m.Issue(context.Background(), testUserID, testFamilyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issued.Token) > 8192 {
+		t.Fatalf("issued %d-byte token", len(issued.Token))
+	}
+	if _, err := m.Verify(context.Background(), issued.Token); err != nil {
+		t.Fatalf("issued token cannot verify: %v", err)
+	}
+}
+
+func TestIssueRejectsTokenThatExceedsSizeAfterConstruction(t *testing.T) {
+	pub, priv := keys(t)
+	var m *Manager
+	for quotes := 0; quotes <= 254; quotes++ {
+		cfg := config(pub, priv)
+		cfg.Audiences = make([]string, 16)
+		for i := range cfg.Audiences {
+			cfg.Audiences[i] = fmt.Sprintf("%02d%s%s", i, strings.Repeat("\"", quotes), strings.Repeat("a", 254-quotes))
+		}
+		candidate, err := New(cfg, WithClock(func() time.Time { return time.Unix(1<<62, 0) }))
+		if err != nil {
+			break
+		}
+		m = candidate
+	}
+	if m == nil {
+		t.Fatal("could not construct near-limit token configuration")
+	}
+	previousPrecision := jwt.TimePrecision
+	jwt.TimePrecision = time.Nanosecond
+	defer func() { jwt.TimePrecision = previousPrecision }()
+	issued, err := m.Issue(context.Background(), testUserID, testFamilyID)
+	if err == nil || issued.Token != "" {
+		t.Fatalf("issued over-limit token of %d bytes: %v", len(issued.Token), err)
+	}
+	if strings.Contains(err.Error(), testUserID) {
+		t.Fatalf("issue error leaked identifier: %v", err)
 	}
 }

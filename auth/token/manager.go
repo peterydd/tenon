@@ -2,6 +2,9 @@ package token
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -38,6 +41,13 @@ func New(config Config, opts ...Option) (*Manager, error) {
 	if err := config.normalizeAndValidate(); err != nil {
 		return nil, err
 	}
+	length, err := maxEncodedTokenSize(config)
+	if err != nil {
+		return nil, errors.New("invalid token size configuration")
+	}
+	if length > 8192 {
+		return nil, errors.New("token configuration exceeds size limit")
+	}
 	o := options{clock: time.Now}
 	for _, option := range opts {
 		if option == nil {
@@ -53,6 +63,47 @@ func New(config Config, opts ...Option) (*Manager, error) {
 type accessClaims struct {
 	SessionID string `json:"sid"`
 	jwt.RegisteredClaims
+}
+
+func (c *accessClaims) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for name := range fields {
+		switch name {
+		case "iss", "aud", "sub", "sid", "jti", "iat", "nbf", "exp":
+		default:
+			return errors.New("unexpected token claim")
+		}
+	}
+	type decodedClaims accessClaims
+	return json.Unmarshal(data, (*decodedClaims)(c))
+}
+
+func makeClaims(config Config, subjectID, sessionID, tokenID string, now time.Time) accessClaims {
+	return accessClaims{SessionID: sessionID, RegisteredClaims: jwt.RegisteredClaims{
+		Issuer: config.Issuer, Audience: jwt.ClaimStrings(config.Audiences), Subject: subjectID, ID: tokenID,
+		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(config.TTL).Truncate(time.Second)),
+	}}
+}
+
+func newJWT(config Config, claims accessClaims) *jwt.Token {
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
+	token.Header["kid"] = config.ActiveKeyID
+	return token
+}
+
+func maxEncodedTokenSize(config Config) (int, error) {
+	const identifier = "00000000-0000-7000-8000-000000000000"
+	// Negative 20-digit Unix seconds are the longest possible numeric date representation.
+	claims := makeClaims(config, identifier, identifier, identifier, time.Unix(-1<<62, 0))
+	signingString, err := newJWT(config, claims).SigningString()
+	if err != nil {
+		return 0, err
+	}
+	return len(signingString) + 1 + base64.RawURLEncoding.EncodedLen(ed25519.SignatureSize), nil
 }
 
 // Issue signs a minimal access token for canonical UUIDv7 identifiers.
@@ -72,15 +123,13 @@ func (m *Manager) Issue(ctx context.Context, subjectID, sessionID string) (Issue
 	}
 	now := m.clock().UTC().Truncate(time.Second)
 	exp := now.Add(m.config.TTL).Truncate(time.Second)
-	claims := accessClaims{SessionID: sessionID, RegisteredClaims: jwt.RegisteredClaims{
-		Issuer: m.config.Issuer, Audience: jwt.ClaimStrings(m.config.Audiences), Subject: subjectID, ID: id.String(),
-		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(exp),
-	}}
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	token.Header["kid"] = m.config.ActiveKeyID
-	raw, err := token.SignedString(m.config.PrivateKey)
+	claims := makeClaims(m.config, subjectID, sessionID, id.String(), now)
+	raw, err := newJWT(m.config, claims).SignedString(m.config.PrivateKey)
 	if err != nil {
 		return Issued{}, &operationError{"issue", err}
+	}
+	if len(raw) > 8192 {
+		return Issued{}, &operationError{"issue", errors.New("token exceeds size limit")}
 	}
 	return Issued{Token: raw, IssuedAt: now, ExpiresAt: exp}, nil
 }
