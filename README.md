@@ -2,7 +2,7 @@
 
 Tenon is an opinionated, modular Go framework for building production-ready web APIs.
 
-Tenon currently provides explicit application lifecycle management, layered configuration, contextual structured logging, stable application errors, Gin HTTP transport, health endpoints, Prometheus metrics, and OpenTelemetry tracing. Database, authentication, and CLI packages are added in later v0.1 phases.
+Tenon currently provides explicit application lifecycle management, layered configuration, contextual structured logging, stable application errors, Gin HTTP transport, health endpoints, Prometheus metrics, OpenTelemetry tracing, GORM database lifecycle, and explicit SQL migrations. Authentication and CLI packages are added in later v0.1 phases.
 
 ## Requirements
 
@@ -11,7 +11,8 @@ Tenon currently provides explicit application lifecycle management, layered conf
 ## Verify
 
 ```bash
-go test -race ./...
+go test -race ./... -count=1
+CGO_ENABLED=0 go test ./... -count=1
 go vet ./...
 ```
 
@@ -33,6 +34,75 @@ curl http://127.0.0.1:8080/metrics
 
 The example keeps OTLP export disabled while retaining explicit trace instrumentation. Production applications enable `observability/otel.Config` and provide an OTLP endpoint or the standard OpenTelemetry environment variables.
 
+## Database and explicit migrations example
+
+MySQL is the default production database. PostgreSQL is a production-supported alternative. SQLite uses the CGO-free `github.com/glebarez/sqlite` driver and is supported for local development, tests, and single-process deployments. SQLite is not intended for multiple processes sharing a file, clustered deployments, network filesystems, or high write concurrency; Tenon uses a single connection for SQLite.
+
+Create an empty database and supply credentials through the environment. For MySQL, include `parseTime=true` so GORM can read timestamps:
+
+```bash
+export TENON_DATABASE_DIALECT=mysql # also the default when unset
+export TENON_DATABASE_DSN='user:password@tcp(127.0.0.1:3306)/tenon?parseTime=true&loc=UTC'
+go run ./examples/database/migrate up
+go run ./examples/database/migrate status
+go run ./examples/database/migrate version
+TENON_HTTP_ADDR=127.0.0.1:18082 go run ./examples/database/server
+```
+
+In another terminal:
+
+```bash
+curl http://127.0.0.1:18082/livez
+curl http://127.0.0.1:18082/readyz
+curl http://127.0.0.1:18082/metrics
+curl http://127.0.0.1:18082/widgets/1
+```
+
+The migration creates an empty `widgets(id, name, created_at)` table. A missing widget returns a safe `widget_not_found` 404 problem. Other query failures return the fixed `internal_error` 500 problem without SQL or native driver details. Health and metrics include database connectivity, schema readiness, and connection pool statistics. Telemetry export is disabled for this local example; tracing remains explicitly wired. Send SIGINT or SIGTERM to stop gracefully.
+
+Migrations are a separate deployment step. Server startup only checks the schema and refuses to start when migrations are pending, ahead of the binary, or missing metadata. It never runs migrations or GORM `AutoMigrate`. Use reviewed SQL migrations in production and run the migration command from a single deployment job. After stopping the server, roll back the latest migration explicitly:
+
+```bash
+go run ./examples/database/migrate down
+go run ./examples/database/migrate version # 0 after rolling back this example's only migration
+```
+
+`status` prints JSON migration records; `version` prints the numeric version. The migration command accepts exactly one of `up`, `down`, `status`, or `version`; invalid input exits with code 1.
+
+Both binaries select the driver and matching embedded migration directory explicitly. The directories `examples/database/migrations/mysql`, `postgres`, and `sqlite` contain separate, reversible Goose SQL files using native identity and timestamp types. Keep their logical schema changes aligned; SQL is not assumed portable between engines.
+
+To use PostgreSQL, set these variables before running the same migration and server commands:
+
+```bash
+export TENON_DATABASE_DIALECT=postgres
+export TENON_DATABASE_DSN='host=127.0.0.1 port=5432 user=tenon password=password dbname=tenon sslmode=disable'
+```
+
+The PostgreSQL DSN above is for a local instance; configure TLS for production. For a local SQLite file:
+
+```bash
+export TENON_DATABASE_DIALECT=sqlite
+export TENON_DATABASE_DSN=/tmp/tenon-widgets.db
+CGO_ENABLED=0 go run ./examples/database/migrate up
+CGO_ENABLED=0 TENON_HTTP_ADDR=127.0.0.1:18082 go run ./examples/database/server
+```
+
+The example switches use `mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})`, `postgres.Open(dsn)`, or `sqlite.Open(dsn)`. Driver selection stays in application code; the framework receives an explicit Dialector. Keep SQLite migration and server processes sequential.
+
+Build and verify without CGO:
+
+```bash
+CGO_ENABLED=0 go build -o /tmp/tenon-db-migrate ./examples/database/migrate
+CGO_ENABLED=0 go build -o /tmp/tenon-db-server ./examples/database/server
+CGO_ENABLED=0 go test ./... -count=1
+```
+
+Real MySQL and PostgreSQL integration tests require Docker:
+
+```bash
+go test -tags=integration ./database/... ./observability/...
+```
+
 ## Packages
 
 | Package | Responsibility |
@@ -43,7 +113,9 @@ The example keeps OTLP export disabled while retaining explicit trace instrument
 | `logging` | Contextual `slog` construction and sensitive-field redaction |
 | `health` | Liveness, readiness, dependency checks, and shutdown state |
 | `transport/gin` | Gin server lifecycle, safe errors, middleware, health and observability adapters |
-| `observability/prometheus` | Private Prometheus registry and bounded-label HTTP metrics |
+| `database/gorm` | Explicit GORM lifecycle, pools, transactions, error classification and safe query observability |
+| `database/migrate` | Explicit reversible SQL migrations and read-only schema startup/readiness checks |
+| `observability/prometheus` | Private Prometheus registry, bounded-label HTTP metrics and database pool statistics |
 | `observability/otel` | Explicit OpenTelemetry SDK, OTLP exporter and W3C propagation lifecycle |
 
 ## Stability
