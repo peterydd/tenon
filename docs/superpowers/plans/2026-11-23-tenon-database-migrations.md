@@ -1188,7 +1188,7 @@ git add docs/superpowers/plans/2026-11-23-tenon-database-migrations.md docs/supe
 git commit -m "docs: complete database and migrations phase"
 ```
 
-- [ ] **Step 6: Finish the development branch**
+- [x] **Step 6: Finish the development branch**
 
 Use `superpowers:finishing-a-development-branch`. Re-run the full test suite on the final branch, present local merge / push and PR / keep branch options, and execute only the user's explicit choice.
 
