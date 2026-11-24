@@ -18,11 +18,13 @@ var (
 	errInvalidRandom = errors.New("invalid random source")
 )
 
+// Hasher hashes and verifies passwords using Argon2id.
 type Hasher struct {
 	config Config
 	random io.Reader
 }
 
+// New constructs a Hasher after validating its configuration.
 func New(config Config, opts ...Option) (*Hasher, error) {
 	if err := config.validate(); err != nil {
 		return nil, err
@@ -39,6 +41,7 @@ func New(config Config, opts ...Option) (*Hasher, error) {
 	return &Hasher{config: config, random: o.random}, nil
 }
 
+// Hash derives a salted Argon2id key and returns it in PHC format.
 func (h *Hasher) Hash(password string) (string, error) {
 	salt := make([]byte, h.config.SaltLength)
 	if _, err := io.ReadFull(h.random, salt); err != nil {
@@ -49,6 +52,7 @@ func (h *Hasher) Hash(password string) (string, error) {
 	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", h.config.Memory, h.config.Iterations, h.config.Parallelism, enc(salt), enc(key)), nil
 }
 
+// Verify checks a password against a PHC encoded Argon2id hash.
 func (h *Hasher) Verify(password, encoded string) (bool, error) {
 	p, err := parse(encoded)
 	if err != nil {
@@ -58,6 +62,7 @@ func (h *Hasher) Verify(password, encoded string) (bool, error) {
 	return subtle.ConstantTimeCompare(key, p.key) == 1, nil
 }
 
+// NeedsRehash reports whether an encoded hash uses parameters different from the Hasher.
 func (h *Hasher) NeedsRehash(encoded string) (bool, error) {
 	p, err := parse(encoded)
 	if err != nil {
@@ -123,15 +128,25 @@ func parse(encoded string) (parsed, error) {
 	}
 	decode := base64.RawStdEncoding.Strict().DecodeString
 	var err error
+	if !validEncodedLength(parts[4]) {
+		return parsed{}, errors.New("invalid salt")
+	}
 	p.salt, err = decode(parts[4])
 	if err != nil || len(p.salt) < 16 || len(p.salt) > 64 {
 		return parsed{}, errors.New("invalid salt")
+	}
+	if !validEncodedLength(parts[5]) {
+		return parsed{}, errors.New("invalid key")
 	}
 	p.key, err = decode(parts[5])
 	if err != nil || len(p.key) < 16 || len(p.key) > 64 {
 		return parsed{}, errors.New("invalid key")
 	}
 	return p, nil
+}
+
+func validEncodedLength(s string) bool {
+	return len(s) >= base64.RawStdEncoding.EncodedLen(16) && len(s) <= base64.RawStdEncoding.EncodedLen(64) && len(s)%4 != 1
 }
 
 func parseDecimal(s string) (uint32, error) {

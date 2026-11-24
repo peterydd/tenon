@@ -33,3 +33,18 @@ GREEN: `go test ./auth/password -count=1` passed (`ok`, 0.915s before final erro
 ## Self-review
 
 Reviewed malformed PHC handling, duplicate/missing parameters, algorithm/version rejection, Base64 strictness, configuration boundaries, entropy failure behavior, exact password bytes, unique salts, rehash decisions, and fuzz no-panic behavior. No known concerns remain within this package.
+
+## Review Fixes
+
+- Added `TestRejectsOversizedEncodedFieldsBeforeDecode` covering 87-character raw Base64 salt/key fields.
+- Added encoded-length checks before `DecodeString`; only raw Base64 lengths compatible with 16-64 decoded bytes proceed to decoding.
+- Added GoDoc for every exported API: `DefaultConfig`, `Option`, `WithRandom`, `Hasher`, `New`, `Hash`, `Verify`, and `NeedsRehash`.
+
+## Review Verification
+
+- `go test ./auth/password -count=1`: `ok   github.com/peterydd/tenon/auth/password 1.866s`
+- `go test -race ./auth/password -count=1`: `ok   github.com/peterydd/tenon/auth/password 1.755s`
+- `go test ./auth/password -run '^Fuzz' -count=1`: `ok   github.com/peterydd/tenon/auth/password 0.243s`
+- `go vet ./...`: passed.
+- `go mod tidy -diff`: no diff.
+- `git diff --check`: passed.

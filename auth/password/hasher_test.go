@@ -103,6 +103,20 @@ func TestMalformedHashes(t *testing.T) {
 	}
 }
 
+func TestRejectsOversizedEncodedFieldsBeforeDecode(t *testing.T) {
+	h, err := password.New(password.Config{Memory: 8192, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oversized := "$argon2id$v=19$m=8192,t=1,p=1$" + strings.Repeat("A", 87) + "$" + strings.Repeat("A", 87)
+	if ok, err := h.Verify("secret", oversized); err == nil || ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if _, err := h.NeedsRehash(oversized); err == nil {
+		t.Fatal("oversized fields accepted")
+	}
+}
+
 func TestDefaultConfig(t *testing.T) {
 	if got := password.DefaultConfig(); got != (password.Config{Memory: 65536, Iterations: 3, Parallelism: 2, SaltLength: 16, KeyLength: 32}) {
 		t.Fatalf("config=%+v", got)
