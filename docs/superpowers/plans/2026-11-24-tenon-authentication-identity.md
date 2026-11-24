@@ -305,7 +305,7 @@ git commit -m "feat(auth): add Argon2id passwords"
 - Consumes: `auth.Credential`, Ed25519 keys, canonical UUIDv7 subject/session identifiers, and injected UTC time.
 - Produces: `token.Config`, `token.Issued`, `token.Option`, `token.WithClock`, `token.New`, `Manager.Issue`, and `Manager.Verify`; `*Manager` implements `auth.AccessVerifier`.
 
-- [ ] **Step 1: Pin JWT and UUID dependencies**
+- [x] **Step 1: Pin JWT and UUID dependencies**
 
 Run:
 
@@ -315,7 +315,7 @@ go get github.com/google/uuid@v1.6.0
 go mod edit -go=1.26.0
 ```
 
-- [ ] **Step 2: Write failing signing, verification, and rotation tests**
+- [x] **Step 2: Write failing signing, verification, and rotation tests**
 
 Generate Ed25519 keys inside tests. Fix the clock at a literal UTC instant and assert exact `iat`, `nbf`, and `exp`; inspect claims to prove email/roles/permissions are absent. Cover unknown/empty `kid`, wrong public key, `none`, HS256 and RS256 algorithm substitution, missing each required claim, wrong issuer/audience, expired/not-yet-valid tokens, inconsistent time order, noncanonical UUIDs, more than 8 KiB, nil context, key-copy isolation, TTL/leeway bounds, and errors that omit a credential sentinel.
 
@@ -334,13 +334,13 @@ func TestIssueAndVerifyMinimalClaims(t *testing.T) {
 
 Add a rotation test with active `kid=new`, public keys `old` and `new`: old signed tokens verify, new issues use `new`, and removing `old` rejects only old tokens.
 
-- [ ] **Step 3: Verify RED**
+- [x] **Step 3: Verify RED**
 
 Run: `go test ./auth/token -count=1`
 
 Expected: compilation fails because `auth/token` does not exist.
 
-- [ ] **Step 4: Implement a fixed-method Manager**
+- [x] **Step 4: Implement a fixed-method Manager**
 
 Define:
 
@@ -365,7 +365,7 @@ Normalize zero TTL/leeway to 15 minutes/30 seconds; validate TTL 1 minute-1 hour
 
 Use `jwt.NewParser` with valid method `EdDSA`, required expiration, issuer, audience, leeway, and injected time. Require 1-16 unique audiences; issuer and each audience contain 1-256 bytes with no ASCII control characters. Manually require `iat`, `nbf`, `jti`, `sid`, canonical version-7 UUIDs, and `iat <= nbf <= exp`. Generate `jti` with `uuid.NewV7`. Wrap errors in a private safe operation error whose `Error()` contains only the operation and whose `Unwrap()` retains the cause.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run:
 
