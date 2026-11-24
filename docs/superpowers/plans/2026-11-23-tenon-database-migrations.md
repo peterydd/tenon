@@ -75,7 +75,7 @@
 - Consumes: `app.Component`, `gorm.Dialector`, `gorm.Config`, `database/sql`, and a caller-owned context.
 - Produces: `gormdb.Config`, `gormdb.Option`, `gormdb.New(gorm.Dialector, Config, ...Option) (*Database, error)`, plus `Name`, `Start`, `Stop`, `GORM`, `SQL`, `HealthCheck`, and `Dialect`.
 
-- [ ] **Step 1: Add the pinned runtime dependencies**
+- [x] **Step 1: Add the pinned runtime dependencies**
 
 Run:
 
@@ -91,7 +91,7 @@ go mod edit -go=1.26.0
 
 Do not add Testcontainers yet; Task 6 owns integration-only dependencies.
 
-- [ ] **Step 2: Write failing lifecycle and configuration tests**
+- [x] **Step 2: Write failing lifecycle and configuration tests**
 
 Create `database/gorm/database_test.go` in package `gormdb_test`. Use a temporary file, not `:memory:`, so every SQL connection observes the same SQLite database:
 
@@ -136,7 +136,7 @@ Add table tests that reject nil or unsupported Dialectors, empty/invalid/65-byte
 
 Add `TestMySQLConstructionDoesNotConnect`: construct a Dialector with an unreachable loopback DSN using `mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})`, assert `gormdb.New` returns promptly without an error, then assert `Start` fails under a 20-millisecond `PingTimeout`. This locks the official MySQL path to application lifecycle startup instead of Dialector initialization.
 
-- [ ] **Step 3: Verify RED**
+- [x] **Step 3: Verify RED**
 
 Run:
 
@@ -146,7 +146,7 @@ go test ./database/gorm -run 'TestDatabase|TestConfig' -count=1
 
 Expected: compilation fails because `database/gorm` does not exist.
 
-- [ ] **Step 4: Implement configuration normalization**
+- [x] **Step 4: Implement configuration normalization**
 
 Create package `gormdb` in `database/gorm/config.go` with the exact public shape:
 
@@ -183,7 +183,7 @@ type options struct{}
 
 Task 4 will add concrete observability options without changing `New`.
 
-- [ ] **Step 5: Implement the lifecycle component**
+- [x] **Step 5: Implement the lifecycle component**
 
 Create `database/gorm/database.go`:
 
@@ -222,7 +222,7 @@ Reject Dialector names outside `mysql`, `postgres`, and `sqlite`. Apply the norm
 
 Initialize `resolvedOptions := options{}` and apply every `optionFn` in order inside `New`, rejecting a nil Option instead of calling it. Task 4 will add fields and exported Option constructors without changing this control flow or the `New` signature.
 
-- [ ] **Step 6: Verify lifecycle behavior and CGO-free SQLite**
+- [x] **Step 6: Verify lifecycle behavior and CGO-free SQLite**
 
 Run:
 
@@ -236,7 +236,7 @@ go mod tidy -diff
 
 Expected: every command exits zero and `go.mod` still says `go 1.26.0`.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add go.mod go.sum database/gorm
@@ -257,7 +257,7 @@ git commit -m "feat(database): add GORM lifecycle"
 - Consumes: native `*gorm.DB`, `context.Context`, `*sql.TxOptions`, GORM sentinel errors, and unmodified native driver errors.
 - Produces: `WithTransaction(context.Context, *gorm.DB, *sql.TxOptions, func(*gorm.DB) error) error`, `ErrorKind`, constants for five stable kinds, and `Classify(error) ErrorKind`.
 
-- [ ] **Step 1: Write failing transaction tests**
+- [x] **Step 1: Write failing transaction tests**
 
 Use the Task 1 SQLite helper. Create a table with raw SQL in setup; production code must not call `AutoMigrate`.
 
@@ -292,7 +292,7 @@ func TestWithTransactionCommitsAndRollsBack(t *testing.T) {
 
 Add tests for nil context, nil DB, nil callback, canceled context, read-only `sql.TxOptions`, callback panic re-propagation after rollback, and rollback error joined with the callback error. For rollback-error injection, use a narrow `database/sql/driver` test double in the test file; do not add production-only hooks.
 
-- [ ] **Step 2: Write failing error-classification tests**
+- [x] **Step 2: Write failing error-classification tests**
 
 Create literal table cases:
 
@@ -326,7 +326,7 @@ func TestClassify(t *testing.T) {
 
 Add foreign-key codes MySQL 1451/1452 and PostgreSQL 23503, MySQL retryable 1205/1213, PostgreSQL retryable 40001/40P01, and a test-only error implementing `Code() int` for SQLite base codes 5 (`BUSY`) and 6 (`LOCKED`) plus extended codes 1555 (`PRIMARYKEY`), 2067 (`UNIQUE`), and 787 (`FOREIGNKEY`). Wrap at least one native error and assert both its classification and `errors.Is`/`errors.As` preservation.
 
-- [ ] **Step 3: Verify RED**
+- [x] **Step 3: Verify RED**
 
 Run:
 
@@ -336,7 +336,7 @@ go test ./database/gorm -run 'TestWithTransaction|TestClassify' -count=1
 
 Expected: compilation fails because transaction and classification APIs are absent.
 
-- [ ] **Step 4: Implement the transaction helper**
+- [x] **Step 4: Implement the transaction helper**
 
 Implement explicit Begin/Commit/Rollback rather than hiding control flow in a repository wrapper:
 
@@ -372,7 +372,7 @@ func WithTransaction(ctx context.Context, db *gorm.DB, options *sql.TxOptions, f
 
 Do not retry and do not convert callback errors into `apperr.Error`.
 
-- [ ] **Step 5: Implement error classification**
+- [x] **Step 5: Implement error classification**
 
 Define exact stable values:
 
@@ -390,7 +390,7 @@ const (
 
 Use `errors.Is` first for GORM sentinel errors, then `errors.As` for `*mysql.MySQLError`, `*pgconn.PgError`, and an internal `interface{ Code() int }`. For SQLite, classify full extended codes 1555 and 2067 as unique violations, 787 as a foreign-key violation, and base `(code & 0xff) == 5 || (code & 0xff) == 6` as retryable. Never match error strings, never replace the supplied error, and do not enable GORM `TranslateError`.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run:
 
@@ -421,7 +421,7 @@ git commit -m "feat(database): add transactions and error classification"
 - Consumes: a validated logical database name, fixed dialect, `*sql.DB`, Prometheus collector APIs, and the existing private registry.
 - Produces: `NewDBStatsCollector(name, dialect string, db *sql.DB) (*DBStatsCollector, error)` and `(*HTTPMetrics).Register(...prometheus.Collector) error`.
 
-- [ ] **Step 1: Write failing collector and registration tests**
+- [x] **Step 1: Write failing collector and registration tests**
 
 Open a temporary SQLite database through the public Task 1 API, construct a collector, register it into `HTTPMetrics`, scrape `Handler`, and assert literal names and labels. Keep setup local to this test package:
 
@@ -468,7 +468,7 @@ func TestDBStatsCollectorUsesBoundedLabels(t *testing.T) {
 
 Add validation cases for nil DB, invalid name, and dialect outside `mysql`, `postgres`, `sqlite`. Register the same collector twice and assert the second call returns an `AlreadyRegisteredError`-wrapped error.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run:
 
@@ -478,7 +478,7 @@ go test ./observability/prometheus -run 'TestDBStats|TestHTTPMetricsRegister' -c
 
 Expected: compilation fails because both APIs are absent.
 
-- [ ] **Step 3: Implement the collector**
+- [x] **Step 3: Implement the collector**
 
 Implement `client.Collector` using `client.NewDesc` and `client.MustNewConstMetric`. Export these metrics with only `database` and `dialect` constant labels:
 
@@ -496,7 +496,7 @@ tenon_database_connections_closed_max_lifetime_total
 
 Read one `sql.DBStats` snapshot per `Collect` call. Validate labels with the same conservative database-name rule as `database/gorm`; keep the validation local rather than introducing a new shared package for two short functions.
 
-- [ ] **Step 4: Add private-registry registration**
+- [x] **Step 4: Add private-registry registration**
 
 Add:
 
@@ -519,7 +519,7 @@ func (m *HTTPMetrics) Register(collectors ...client.Collector) error {
 
 If a later collector fails, previously registered collectors remain registered; document this non-transactional behavior in GoDoc and test it.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run:
 
@@ -551,7 +551,7 @@ git commit -m "feat(observability): add database pool metrics"
 - Consumes: explicit `trace.TracerProvider`, `*slog.Logger`, logging correlation fields, GORM callbacks, and Task 2 `Classify`.
 - Produces: `WithLogger(*slog.Logger) Option`, `WithTracerProvider(trace.TracerProvider) Option`, `WithoutSlowQueryLog() Option`, sanitized database spans, and slow-query log records.
 
-- [ ] **Step 1: Write failing tracing tests**
+- [x] **Step 1: Write failing tracing tests**
 
 Use `tracetest.NewInMemoryExporter` and an SDK provider. Create a table with raw SQL, clear setup spans, execute a parameterized query containing the literal `private-value`, and force flush:
 
@@ -592,11 +592,11 @@ func TestTracingUsesExplicitProviderAndRedactsQuery(t *testing.T) {
 
 Also set a different global OTel provider and assert it receives no spans. Execute `SELECT * FROM "native-error-secret"`, assert the query returns an error, and assert the exported Span contains neither `native-error-secret` nor the native error text while still carrying error status and `error.type="unknown"`.
 
-- [ ] **Step 2: Write failing slow-query logging tests**
+- [x] **Step 2: Write failing slow-query logging tests**
 
 Create a JSON logger backed by `bytes.Buffer`, set `SlowQueryThreshold: time.Nanosecond`, and enrich the query context with `logging.WithRequestID` and `logging.WithTraceID`. Execute an insert with `private-value`; assert one `database query slow` entry contains operation, table, duration, rows, request ID, trace ID, and stable error kind but contains neither SQL nor the private value. Add `WithoutSlowQueryLog` coverage proving no entry is emitted.
 
-- [ ] **Step 3: Verify RED**
+- [x] **Step 3: Verify RED**
 
 Run:
 
@@ -606,7 +606,7 @@ go test ./database/gorm -run 'TestTracing|TestSlowQuery' -count=1
 
 Expected: compilation fails because observability options are absent.
 
-- [ ] **Step 4: Implement explicit tracing**
+- [x] **Step 4: Implement explicit tracing**
 
 Extend internal options:
 
@@ -649,7 +649,7 @@ func (s safeSpan) SetStatus(code codes.Code, description string)
 
 `queryOperation` strips leading whitespace/comments, returns only one of `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `PRAGMA`, or `OTHER`, and never returns the rest of the query. If plugin installation fails after the SQL handle is created, close that handle and join close errors before returning.
 
-- [ ] **Step 5: Implement the slow-query callback plugin**
+- [x] **Step 5: Implement the slow-query callback plugin**
 
 Create a private GORM plugin that registers before/after callbacks for create, query, update, delete, row, and raw operations. The before callback stores `time.Now()` using `tx.InstanceSet`; the after callback reads it and logs only when elapsed meets the threshold:
 
@@ -667,7 +667,7 @@ logging.FromContext(tx.Statement.Context, p.logger).WarnContext(
 
 Never call a GORM logger `fc()` closure and never log `tx.Statement.SQL`, `tx.Statement.Vars`, `tx.Error`, or Dialector DSN fields. Register callbacks with deterministic `tenon:slowlog:*` names and return registration errors.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run:
 
@@ -700,7 +700,7 @@ git commit -m "feat(database): add GORM observability"
 - Consumes: `*sql.DB`, `fs.FS`, a subdirectory, Goose Provider v3.30.1, and `app.Component`.
 - Produces: `Dialect`, `Runner`, `Status`, `NewRunner`, `Up`, `DownOne`, `DownTo`, `Status`, `Version`, `Checker`, `NewChecker`, `Check`, `Name`, `Start`, and `Stop`.
 
-- [ ] **Step 1: Write failing Runner tests using an in-memory migration filesystem**
+- [x] **Step 1: Write failing Runner tests using an in-memory migration filesystem**
 
 Use `testing/fstest.MapFS` with a real Goose SQL migration:
 
@@ -763,11 +763,11 @@ func TestRunnerUpStatusVersionAndDown(t *testing.T) {
 
 Add tests for `DownTo(0)`, nil DB, nil FS, empty/escaping directory, unsupported dialect, nil context, negative target version, an empty migration directory, and migrations with missing, duplicate, or reversed Up/Down markers.
 
-- [ ] **Step 2: Write failing Checker tests**
+- [x] **Step 2: Write failing Checker tests**
 
 Assert `Check` and `Start` fail while version 1 is pending, pass after `runner.Up`, fail after inserting a synthetic version 999 into `goose_db_version`, and return an error after the SQL handle closes. Assert `Stop` is a no-op and `var _ app.Component = checker` compiles.
 
-- [ ] **Step 3: Verify RED**
+- [x] **Step 3: Verify RED**
 
 Run:
 
@@ -777,7 +777,7 @@ go test ./database/migrate -run 'TestRunner|TestChecker' -count=1
 
 Expected: compilation fails because `database/migrate` does not exist.
 
-- [ ] **Step 4: Implement the instance-scoped Runner**
+- [x] **Step 4: Implement the instance-scoped Runner**
 
 Define:
 
@@ -817,7 +817,7 @@ Before constructing the Provider, walk every `.sql` file in the sub-filesystem a
 
 Delegate `Up`, `DownOne`, and `DownTo` to Provider `Up`, `Down`, and `DownTo`; reject nil contexts before delegation, wrap errors with operation context, and discard Provider result details. Map `Provider.Status` exactly as `Version: item.Source.Version`, `Source: item.Source.Path`, `Applied: item.State == goose.StateApplied`, and `AppliedAt: item.AppliedAt`, copying values so Goose types do not become part of the public API. `Version` delegates to `Provider.GetDBVersion`.
 
-- [ ] **Step 5: Implement the Checker**
+- [x] **Step 5: Implement the Checker**
 
 Define:
 
@@ -835,7 +835,7 @@ func (c *Checker) Check(ctx context.Context) error
 
 `Check` calls `provider.GetVersions(ctx)` and `provider.HasPending(ctx)`. Return distinct wrapped errors for current below target, current above target, pending/out-of-order state, and metadata access failure. Do not call any Provider mutation method.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run:
 
@@ -869,7 +869,7 @@ git commit -m "feat(database): add Goose migrations and schema checks"
 - Consumes: Tasks 1-5 public APIs, Docker, Testcontainers MySQL/PostgreSQL modules, MySQL 8.4, and PostgreSQL 17.
 - Produces: build-tagged shared contracts proving both production dialects obey the documented lifecycle, transaction, error, migration, and observability behavior.
 
-- [ ] **Step 1: Add pinned integration dependencies**
+- [x] **Step 1: Add pinned integration dependencies**
 
 Run:
 
@@ -880,7 +880,7 @@ go get github.com/testcontainers/testcontainers-go/modules/postgres@v0.45.0
 go mod edit -go=1.26.0
 ```
 
-- [ ] **Step 2: Write lifecycle and error contract tests**
+- [x] **Step 2: Write lifecycle and error contract tests**
 
 Add `//go:build integration`. Start `mysql:8.4` with database `tenon`, user `tenon`, password `tenon`, and `postgres:17-alpine` with equivalent credentials. Obtain DSNs with `ConnectionString`, build `mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})` or `postgres.Open(dsn)`, and run a shared test function.
 
@@ -978,13 +978,13 @@ Pass the fixed `dialect` label plus `CREATE TABLE contract_parents (id BIGINT PR
 
 Add deterministic retryable tests. For MySQL, insert rows 1 and 2, begin two transactions, have transaction A update row 1 and transaction B update row 2, then concurrently cross-update the other row; assert at least one returned error classifies as `retryable`. For PostgreSQL, begin two `sql.LevelSerializable` transactions, have both read the same counter, update it, then commit both; assert one commit succeeds and the other classifies as `retryable`. Bound every concurrent operation with a five-second context and use channels to enforce lock acquisition order.
 
-- [ ] **Step 3: Write dialect-specific migration fixtures and migration contracts**
+- [x] **Step 3: Write dialect-specific migration fixtures and migration contracts**
 
 Each fixture creates `contract_parents` and `contract_children` with native auto-increment syntax and a foreign key in Up, then drops children before parents in Down. Embed the integration testdata and construct `Runner` with the matching subdirectory.
 
 Assert for both databases: pending Checker failure, `Up`, version 1, matching Checker success, `DownTo(0)`, and absence of both tables.
 
-- [ ] **Step 4: Run integration contracts and resolve only proven dialect gaps**
+- [x] **Step 4: Run integration contracts and resolve only proven dialect gaps**
 
 Run:
 
@@ -994,7 +994,7 @@ go test -tags=integration ./database/gorm ./database/migrate -count=1
 
 If the contracts pass, no production change is required. If they fail, confirm the native error type/code and add a focused failing unit case to `errors_test.go` before changing `Classify`; correct DDL only when the failure is a fixture syntax difference. Do not weaken the shared contract.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run:
 
@@ -1030,7 +1030,7 @@ git commit -m "test(database): add MySQL and PostgreSQL contracts"
 - Consumes: all Phase 3 APIs, existing HTTP/health/metrics/OTel components, environment configuration, and OS signals.
 - Produces: a MySQL-default runnable example, an explicit migration command, and documented PostgreSQL/SQLite substitutions.
 
-- [ ] **Step 1: Add dialect-specific example migrations**
+- [x] **Step 1: Add dialect-specific example migrations**
 
 Create Goose SQL files that define the same logical `widgets(id, name, created_at)` table using each dialect's native identity and timestamp syntax. Every file includes both `-- +goose Up` and `-- +goose Down`; Down drops `widgets`.
 
@@ -1047,7 +1047,7 @@ import "embed"
 var FS embed.FS
 ```
 
-- [ ] **Step 2: Implement the explicit migration command**
+- [x] **Step 2: Implement the explicit migration command**
 
 Embed all three directories and accept exactly these arguments:
 
@@ -1062,7 +1062,7 @@ Read `TENON_DATABASE_DIALECT` with default `mysql`, and `TENON_DATABASE_DSN`. Co
 
 Call `gormdb.New`, then `Database.Start` before passing `Database.SQL()`, the selected migration dialect, `migrations.FS`, and the selected directory to `migrate.NewRunner`. Map `up` to `Runner.Up`, `down` to `Runner.DownOne`, `status` to `Runner.Status`, and `version` to `Runner.Version`; close the database with `Database.Stop` on every path. Reject empty DSN, wrong argument count, and unsupported commands/dialects with exit code 1 and no credential output.
 
-- [ ] **Step 3: Implement the MySQL-default server example**
+- [x] **Step 3: Implement the MySQL-default server example**
 
 Wire explicit logger, disabled/local telemetry, `gormdb.Database`, `migrate.Checker`, health registry database and schema checks, DBStats collector registered in existing `HTTPMetrics`, Gin middleware, `/livez`, `/readyz`, `/metrics`, and `GET /widgets/:id` using `database.GORM().WithContext(c.Request.Context())`. Reuse `migrations.FS`; construct the MySQL Dialector with `SkipInitializeWithVersion: true`; register `database.HealthCheck` as `database` and `checker.Check` as `database-schema`.
 
@@ -1078,11 +1078,11 @@ app.New(telemetry, database, checker, server, readinessShutdown)
 
 The server must fail startup when migrations are pending and must never call `Runner.Up`. Configure Gin trusted proxies exactly as the HTTP example does.
 
-- [ ] **Step 4: Document usage and support boundaries**
+- [x] **Step 4: Document usage and support boundaries**
 
 Update README package table and add commands for explicit migration before server startup. Document MySQL as default, PostgreSQL as production optional, SQLite as CGO-free local/test/single-process optional, separate migration directories, no `AutoMigrate`, and `CGO_ENABLED=0` verification.
 
-- [ ] **Step 5: Build and run the example against MySQL**
+- [x] **Step 5: Build and run the example against MySQL**
 
 Start a temporary MySQL 8.4 instance, set a DSN, then run:
 
@@ -1095,7 +1095,7 @@ TENON_DATABASE_DIALECT=mysql TENON_DATABASE_DSN="$TENON_TEST_MYSQL_DSN" TENON_HT
 
 Request `/livez`, `/readyz`, `/metrics`, and `/widgets/1`; assert health and metrics return 200, the missing widget returns the safe application response, then send SIGTERM and assert exit code zero. Run `down` afterward and assert version zero.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run:
 
@@ -1128,7 +1128,7 @@ git commit -m "docs(database): add migration and server examples"
 - Consumes: the completed Phase 3 branch, Docker, Go 1.26.0 and 1.27.x toolchains, and the design acceptance criteria.
 - Produces: fresh verification evidence, independent review with no Critical/Important findings, checked plan steps, and a completed Phase 3 roadmap entry.
 
-- [ ] **Step 1: Run the complete quality gate**
+- [x] **Step 1: Run the complete quality gate**
 
 Run from a clean worktree:
 
@@ -1146,7 +1146,7 @@ GOTOOLCHAIN=go1.26.0 go test ./... -count=1
 GOTOOLCHAIN=go1.27.0 go test ./... -count=1
 ```
 
-- [ ] **Step 2: Verify design requirements directly**
+- [x] **Step 2: Verify design requirements directly**
 
 Inspect the code and test outputs to confirm:
 
@@ -1165,15 +1165,15 @@ Example startup after explicit migration succeeds and SIGTERM exits cleanly.
 
 Use `rg` for forbidden symbols and run the example behavior; source-text scans alone do not replace behavior tests.
 
-- [ ] **Step 3: Request independent code review**
+- [x] **Step 3: Request independent code review**
 
 Provide the reviewer the Phase 2 `main` base SHA, Phase 3 head SHA, this plan, and the database design spec. Require findings ordered Critical, Important, Minor with file:line references and a clear ready-to-merge assessment. Fix every verified Critical/Important finding with a new red-green test cycle; record or fix Minor findings based on risk.
 
-- [ ] **Step 4: Re-run the complete quality gate after review fixes**
+- [x] **Step 4: Re-run the complete quality gate after review fixes**
 
 Repeat every command from Step 1 on the reviewed tree. Do not reuse pre-review results.
 
-- [ ] **Step 5: Mark Phase 3 complete and commit status**
+- [x] **Step 5: Mark Phase 3 complete and commit status**
 
 Only after review and verification, check every completed step in this plan and add to the roadmap:
 
