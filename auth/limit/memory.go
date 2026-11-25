@@ -13,6 +13,11 @@ import (
 
 var errInvalidAttempt = errors.New("limit: invalid login attempt")
 
+const (
+	maxEmailLength  = 320
+	maxSourceLength = 256
+)
+
 type bucket struct {
 	count     int
 	expiresAt time.Time
@@ -45,7 +50,6 @@ func (m *Memory) Allow(ctx context.Context, attempt auth.LoginAttempt) (time.Dur
 	if err := validateContextAttempt(ctx, attempt); err != nil {
 		return 0, err
 	}
-	now := m.now()
 	combinationKey := hashKey("combination", attempt.Email, attempt.Source)
 	sourceKey := hashKey("source", attempt.Source, "")
 	m.mu.Lock()
@@ -53,6 +57,7 @@ func (m *Memory) Allow(ctx context.Context, attempt auth.LoginAttempt) (time.Dur
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	now := m.now()
 	m.expire(now)
 	combination, combinationExists := m.buckets[combinationKey]
 	source, sourceExists := m.buckets[sourceKey]
@@ -108,14 +113,14 @@ func validateContextAttempt(ctx context.Context, attempt auth.LoginAttempt) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if invalidText(attempt.Email) || invalidText(attempt.Source) {
+	if invalidText(attempt.Email, maxEmailLength) || invalidText(attempt.Source, maxSourceLength) {
 		return errInvalidAttempt
 	}
 	return nil
 }
 
-func invalidText(value string) bool {
-	if strings.TrimSpace(value) == "" {
+func invalidText(value string, maxLength int) bool {
+	if len(value) == 0 || len(value) > maxLength || strings.TrimSpace(value) == "" {
 		return true
 	}
 	for i := 0; i < len(value); i++ {

@@ -38,16 +38,23 @@ func TestMemoryCombinationAndSourceLimits(t *testing.T) {
 			t.Fatalf("attempt %d: retry=%v err=%v", i+1, retry, err)
 		}
 	}
-	if retry, err := m.Allow(ctx, attempt); err != nil || retry <= 0 {
-		t.Fatalf("blocked retry=%v err=%v", retry, err)
+	blockedRetry, err := m.Allow(ctx, attempt)
+	if err != nil || blockedRetry <= 0 {
+		t.Fatalf("blocked retry=%v err=%v", blockedRetry, err)
 	}
-	for i := 0; i < 49; i++ {
-		if _, err := m.Allow(ctx, auth.LoginAttempt{Email: fmt.Sprintf("other%d@example.com", i), Source: "ip-1"}); err != nil {
-			t.Fatal(err)
+	sourceMemory := testMemory(t, Config{Window: time.Minute, CombinationLimit: 100, SourceLimit: 50, MaxEntries: 1000}, clock)
+	for i := 0; i < 50; i++ {
+		retry, err := sourceMemory.Allow(ctx, auth.LoginAttempt{Email: fmt.Sprintf("other%d@example.com", i), Source: "ip-1"})
+		if err != nil || retry != 0 {
+			t.Fatalf("distinct email %d should be allowed: retry=%v err=%v", i, retry, err)
 		}
 	}
-	if retry, err := m.Allow(ctx, auth.LoginAttempt{Email: "last@example.com", Source: "ip-1"}); err != nil || retry <= 0 {
-		t.Fatalf("source should block retry=%v err=%v", retry, err)
+	retry, err := sourceMemory.Allow(ctx, auth.LoginAttempt{Email: "last@example.com", Source: "ip-1"})
+	if err != nil || retry <= 0 {
+		t.Fatalf("51st source attempt should block: retry=%v err=%v", retry, err)
+	}
+	if retry2, err := sourceMemory.Allow(ctx, auth.LoginAttempt{Email: "last@example.com", Source: "ip-1"}); err != nil || retry2 <= 0 {
+		t.Fatalf("blocked source attempt must not increment: retry=%v err=%v", retry2, err)
 	}
 }
 
@@ -93,6 +100,13 @@ func TestMemoryValidationAndCancellation(t *testing.T) {
 	cancel()
 	if _, err := m.Allow(ctx, auth.LoginAttempt{Email: "a", Source: "b"}); err == nil {
 		t.Fatal("canceled context accepted")
+	}
+	before := len(m.buckets)
+	if _, err := m.Allow(context.Background(), auth.LoginAttempt{Email: strings.Repeat("a", maxEmailLength+1), Source: "b"}); err == nil {
+		t.Fatal("oversized email accepted")
+	}
+	if len(m.buckets) != before {
+		t.Fatalf("oversized attempt changed map size from %d to %d", before, len(m.buckets))
 	}
 }
 
