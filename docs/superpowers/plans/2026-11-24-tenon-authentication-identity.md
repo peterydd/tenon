@@ -458,19 +458,19 @@ git commit -m "feat(auth): add refresh token primitives"
 - Consumes: `auth.LoginAttempt`, context cancellation, and an injected clock.
 - Produces: `limit.Config`, `limit.Option`, `limit.WithClock`, `limit.NewMemory`; `*Memory` implements `auth.AttemptLimiter`.
 
-- [ ] **Step 1: Write failing threshold, expiry, capacity, and concurrency tests**
+- [x] **Step 1: Write failing threshold, expiry, capacity, and concurrency tests**
 
 Use a mutex-protected fake clock. Assert attempts one through five for a combination are allowed, attempt six returns positive retry time, 50 distinct emails from one source are allowed, attempt 51 is blocked, success clears only the combination bucket, another source remains independent, expiry restores capacity, invalid attempts/config/nil contexts fail, and no stored key contains the email or source plaintext.
 
 Run 100 goroutines against a limit of five and assert exactly five return zero retry time. Fill `MaxEntries`, submit a new high-cardinality key, and assert fail-closed behavior without map growth.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `go test ./auth/limit -count=1`
 
 Expected: compilation fails because `auth/limit` does not exist.
 
-- [ ] **Step 3: Implement a bounded fixed-window limiter**
+- [x] **Step 3: Implement a bounded fixed-window limiter**
 
 ```go
 type Config struct {
@@ -487,7 +487,7 @@ func (m *Memory) Success(context.Context, auth.LoginAttempt) error
 
 Zero values default to 15 minutes, 5, 50, and 10,000 entries. Store only SHA-256 keys with distinct domain prefixes for combination/source buckets. Under one mutex, remove expired entries, check capacity, check both counters, and increment both atomically. When blocked, do not increment. `Success` deletes only the combination key. Never start a cleanup goroutine.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
