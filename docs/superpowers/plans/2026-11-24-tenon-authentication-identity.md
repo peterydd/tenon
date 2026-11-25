@@ -395,7 +395,7 @@ git commit -m "feat(auth): add Ed25519 access tokens"
 - Consumes: `crypto/rand.Reader` by default or an injected `io.Reader`.
 - Produces: `refresh.Token`, `refresh.Option`, `refresh.WithRandom`, `refresh.Generate`, and `refresh.Digest`.
 
-- [ ] **Step 1: Write failing canonical encoding and digest tests**
+- [x] **Step 1: Write failing canonical encoding and digest tests**
 
 Assert 32 bytes become exactly 43 unpadded Base64URL characters, two generated values differ, deterministic input produces a literal SHA-256 digest, entropy read failures are safe, and Digest rejects empty, padded, invalid-alphabet, short, long, or noncanonical encodings without echoing input.
 
@@ -411,13 +411,13 @@ func TestGenerateAndDigest(t *testing.T) {
 
 Seed `FuzzDigest` with valid, padded, truncated, Unicode, and very long values and assert no panic.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `go test ./auth/refresh -count=1`
 
 Expected: compilation fails because `auth/refresh` does not exist.
 
-- [ ] **Step 3: Implement generation and strict parsing**
+- [x] **Step 3: Implement generation and strict parsing**
 
 ```go
 type Token struct { Plaintext string; Digest [32]byte }
@@ -429,7 +429,7 @@ func Digest(string) ([32]byte, error)
 
 Use `io.ReadFull` for exactly 32 random bytes and `base64.RawURLEncoding.Strict()`. Digest only after decoding and confirming exactly 32 bytes; compute SHA-256 over decoded bytes. Keep raw values out of every error.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
