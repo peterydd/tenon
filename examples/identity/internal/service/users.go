@@ -14,6 +14,8 @@ import (
 	"github.com/peterydd/tenon/auth"
 	"github.com/peterydd/tenon/auth/password"
 	gormdb "github.com/peterydd/tenon/database/gorm"
+	"github.com/peterydd/tenon/logging"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
@@ -175,116 +177,117 @@ func NewUserService(repository UserRepository, hasher *password.Hasher, recorder
 // Create creates an active user after normalizing and hashing its credentials.
 func (s *UserService) Create(ctx context.Context, email, plaintextPassword string) (User, error) {
 	if err := validUserContext(ctx); err != nil {
-		return User{}, userValidationError(err)
+		return User{}, s.userFailure(ctx, "user_create", userValidationError(err), "")
 	}
 	normalized, err := validateUserEmail(email)
 	if err != nil {
-		return User{}, s.userFailure("user_create", userValidationError(err), "")
+		return User{}, s.userFailure(ctx, "user_create", userValidationError(err), "")
 	}
 	if err := validateUserPassword(plaintextPassword); err != nil {
-		return User{}, s.userFailure("user_create", userValidationError(err), "")
+		return User{}, s.userFailure(ctx, "user_create", userValidationError(err), "")
 	}
 	id, err := s.nextUserID()
 	if err != nil {
-		return User{}, s.userFailure("user_create", userInternalError(err), "")
+		return User{}, s.userFailure(ctx, "user_create", userInternalError(err), "")
 	}
 	hash, err := s.hasher.Hash(plaintextPassword)
 	if err != nil {
-		return User{}, s.userFailure("user_create", userUnavailableError(err), "")
+		return User{}, s.userFailure(ctx, "user_create", userUnavailableError(err), "")
 	}
 	now := s.clock().UTC()
 	created, err := s.repository.CreateUser(ctx, UserCreateRecord{ID: id, Email: normalized, PasswordHash: hash, Status: "active", CreatedAt: now, UpdatedAt: now})
 	if err != nil {
-		return User{}, s.userFailure("user_create", mapUserRepositoryError(err, false), id)
+		return User{}, s.userFailure(ctx, "user_create", mapUserRepositoryError(err, false), id)
 	}
-	s.observeUser("user_create", "success", created.ID)
+	s.observeUser(ctx, "user_create", "success", created.ID)
 	return safeUser(created), nil
 }
 
 // Get returns one safe user representation.
 func (s *UserService) Get(ctx context.Context, id string) (User, error) {
 	if err := validUserContext(ctx); err != nil {
-		return User{}, userValidationError(err)
+		return User{}, s.userFailure(ctx, "user_update", userValidationError(err), id)
 	}
 	if !canonicalUserID(id) {
-		return User{}, s.userFailure("user_update", userValidationError(errors.New("user id is invalid")), id)
+		return User{}, s.userFailure(ctx, "user_update", userValidationError(errors.New("user id is invalid")), id)
 	}
 	got, err := s.repository.GetUser(ctx, id)
 	if err != nil {
-		return User{}, s.userFailure("user_update", mapUserRepositoryError(err, true), id)
+		return User{}, s.userFailure(ctx, "user_update", mapUserRepositoryError(err, true), id)
 	}
-	s.observeUser("user_update", "success", id)
+	s.observeUser(ctx, "user_update", "success", id)
 	return safeUser(got), nil
 }
 
 // List returns a stable, bounded page of users.
 func (s *UserService) List(ctx context.Context, page Page) ([]User, error) {
 	if err := validUserContext(ctx); err != nil {
-		return nil, userValidationError(err)
+		return nil, s.userFailure(ctx, "user_update", userValidationError(err), "")
 	}
 	page, err := normalizeUserPage(page)
 	if err != nil {
-		return nil, s.userFailure("user_update", userValidationError(err), "")
+		return nil, s.userFailure(ctx, "user_update", userValidationError(err), "")
 	}
 	users, err := s.repository.ListUsers(ctx, page)
 	if err != nil {
-		return nil, s.userFailure("user_update", mapUserRepositoryError(err, false), "")
+		return nil, s.userFailure(ctx, "user_update", mapUserRepositoryError(err, false), "")
 	}
 	result := make([]User, len(users))
 	for i := range users {
 		result[i] = safeUser(users[i])
 	}
+	s.observeUser(ctx, "user_update", "success", "")
 	return result, nil
 }
 
 // UpdateEmail changes an account's normalized email.
 func (s *UserService) UpdateEmail(ctx context.Context, id, email string) (User, error) {
 	if err := validUserContext(ctx); err != nil {
-		return User{}, userValidationError(err)
+		return User{}, s.userFailure(ctx, "user_update", userValidationError(err), id)
 	}
 	if !canonicalUserID(id) {
-		return User{}, s.userFailure("user_update", userValidationError(errors.New("user id is invalid")), id)
+		return User{}, s.userFailure(ctx, "user_update", userValidationError(errors.New("user id is invalid")), id)
 	}
 	normalized, err := validateUserEmail(email)
 	if err != nil {
-		return User{}, s.userFailure("user_update", userValidationError(err), id)
+		return User{}, s.userFailure(ctx, "user_update", userValidationError(err), id)
 	}
 	got, err := s.repository.UpdateEmail(ctx, id, normalized, s.clock().UTC())
 	if err != nil {
-		return User{}, s.userFailure("user_update", mapUserRepositoryError(err, true), id)
+		return User{}, s.userFailure(ctx, "user_update", mapUserRepositoryError(err, true), id)
 	}
-	s.observeUser("user_update", "success", id)
+	s.observeUser(ctx, "user_update", "success", id)
 	return safeUser(got), nil
 }
 
 // Disable marks an account disabled and revokes every active session atomically.
 func (s *UserService) Disable(ctx context.Context, id string) error {
 	if err := validUserContext(ctx); err != nil {
-		return s.userFailure("user_disable", userValidationError(err), id)
+		return s.userFailure(ctx, "user_disable", userValidationError(err), id)
 	}
 	if !canonicalUserID(id) {
-		return s.userFailure("user_disable", userValidationError(errors.New("user id is invalid")), id)
+		return s.userFailure(ctx, "user_disable", userValidationError(errors.New("user id is invalid")), id)
 	}
 	if err := s.repository.DisableUser(ctx, id, s.clock().UTC()); err != nil {
-		return s.userFailure("user_disable", mapUserRepositoryError(err, true), id)
+		return s.userFailure(ctx, "user_disable", mapUserRepositoryError(err, true), id)
 	}
-	s.observeUser("user_disable", "success", id)
+	s.observeUser(ctx, "user_disable", "success", id)
 	return nil
 }
 
 // ReplaceRoles atomically replaces all roles assigned to a user.
 func (s *UserService) ReplaceRoles(ctx context.Context, id string, roleIDs []string) error {
 	if err := validUserContext(ctx); err != nil {
-		return s.userFailure("role_replace", userValidationError(err), id)
+		return s.userFailure(ctx, "role_replace", userValidationError(err), id)
 	}
 	if !canonicalUserID(id) {
-		return s.userFailure("role_replace", userValidationError(errors.New("user id is invalid")), id)
+		return s.userFailure(ctx, "role_replace", userValidationError(errors.New("user id is invalid")), id)
 	}
 	unique := make([]string, 0, len(roleIDs))
 	seen := make(map[string]struct{}, len(roleIDs))
 	for _, roleID := range roleIDs {
 		if !canonicalUserID(roleID) {
-			return s.userFailure("role_replace", userValidationError(errors.New("role id is invalid")), id)
+			return s.userFailure(ctx, "role_replace", userValidationError(errors.New("role id is invalid")), id)
 		}
 		if _, ok := seen[roleID]; ok {
 			continue
@@ -293,62 +296,64 @@ func (s *UserService) ReplaceRoles(ctx context.Context, id string, roleIDs []str
 		unique = append(unique, roleID)
 	}
 	if err := s.repository.ReplaceRoles(ctx, id, unique, s.clock().UTC()); err != nil {
-		return s.userFailure("role_replace", mapUserRepositoryError(err, true), id)
+		return s.userFailure(ctx, "role_replace", mapUserRepositoryError(err, true), id)
 	}
-	s.observeUser("role_replace", "success", id)
+	s.observeUser(ctx, "role_replace", "success", id)
 	return nil
 }
 
 // ListRoles returns the fixed role catalog.
 func (s *UserService) ListRoles(ctx context.Context) ([]Role, error) {
 	if err := validUserContext(ctx); err != nil {
-		return nil, userValidationError(err)
+		return nil, s.userFailure(ctx, "user_update", userValidationError(err), "")
 	}
 	roles, err := s.repository.ListRoles(ctx)
 	if err != nil {
-		return nil, s.userFailure("user_update", mapUserRepositoryError(err, false), "")
+		return nil, s.userFailure(ctx, "user_update", mapUserRepositoryError(err, false), "")
 	}
+	s.observeUser(ctx, "user_update", "success", "")
 	return append([]Role(nil), roles...), nil
 }
 
 // ListPermissions returns the fixed permission catalog.
 func (s *UserService) ListPermissions(ctx context.Context) ([]Permission, error) {
 	if err := validUserContext(ctx); err != nil {
-		return nil, userValidationError(err)
+		return nil, s.userFailure(ctx, "user_update", userValidationError(err), "")
 	}
 	permissions, err := s.repository.ListPermissions(ctx)
 	if err != nil {
-		return nil, s.userFailure("user_update", mapUserRepositoryError(err, false), "")
+		return nil, s.userFailure(ctx, "user_update", mapUserRepositoryError(err, false), "")
 	}
+	s.observeUser(ctx, "user_update", "success", "")
 	return append([]Permission(nil), permissions...), nil
 }
 
 // BootstrapAdmin creates the initial administrator and assigns the fixed admin role.
 func (s *UserService) BootstrapAdmin(ctx context.Context, email, plaintextPassword string) (User, error) {
 	if err := validUserContext(ctx); err != nil {
-		return User{}, userValidationError(err)
+		return User{}, s.userFailure(ctx, "bootstrap", userValidationError(err), "")
 	}
 	normalized, err := validateUserEmail(email)
 	if err != nil {
-		return User{}, s.userFailure("bootstrap", userValidationError(err), "")
+		return User{}, s.userFailure(ctx, "bootstrap", userValidationError(err), "")
 	}
 	if err := validateUserPassword(plaintextPassword); err != nil {
-		return User{}, s.userFailure("bootstrap", userValidationError(err), "")
+		return User{}, s.userFailure(ctx, "bootstrap", userValidationError(err), "")
 	}
 	id, err := s.nextUserID()
 	if err != nil {
-		return User{}, s.userFailure("bootstrap", userInternalError(err), "")
+		return User{}, s.userFailure(ctx, "bootstrap", userInternalError(err), "")
 	}
 	hash, err := s.hasher.Hash(plaintextPassword)
 	if err != nil {
-		return User{}, s.userFailure("bootstrap", userUnavailableError(err), "")
+		return User{}, s.userFailure(ctx, "bootstrap", userUnavailableError(err), "")
 	}
 	now := s.clock().UTC()
 	got, err := s.repository.BootstrapAdmin(ctx, UserCreateRecord{ID: id, Email: normalized, PasswordHash: hash, Status: "active", CreatedAt: now, UpdatedAt: now}, adminRoleKey)
 	if err != nil {
-		return User{}, s.userFailure("bootstrap", mapUserRepositoryError(err, false), id)
+		return User{}, s.userFailure(ctx, "bootstrap", mapUserRepositoryError(err, false), id)
 	}
-	s.observeUser("bootstrap", "success", got.ID)
+	s.observeUser(ctx, "bootstrap", "success", got.ID)
 	return safeUser(got), nil
 }
 
@@ -363,29 +368,38 @@ func (s *UserService) nextUserID() (string, error) {
 	return id, nil
 }
 
-func (s *UserService) observeUser(operation, outcome, userID string) {
+func (s *UserService) observeUser(ctx context.Context, operation, outcome, userID string) {
 	s.recorder.ObserveAuth(operation, outcome)
-	ctx := context.Background()
-	_, span := s.tracer.Start(ctx, "identity.users."+operation)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	attributes := []attribute.KeyValue{attribute.String("operation", operation), attribute.String("outcome", outcome)}
+	if canonicalUserID(userID) {
+		attributes = append(attributes, attribute.String("user_id", userID))
+	}
+	_, span := s.tracer.Start(ctx, "identity.users."+operation, trace.WithAttributes(attributes...))
 	span.End()
-	if userID != "" {
-		s.logger.Info("identity management", "operation", operation, "outcome", outcome, "user_id", userID)
+	logger := logging.FromContext(ctx, s.logger)
+	if canonicalUserID(userID) {
+		logger.Info("identity management", "operation", operation, "outcome", outcome, "user_id", userID)
 	} else {
-		s.logger.Info("identity management", "operation", operation, "outcome", outcome)
+		logger.Info("identity management", "operation", operation, "outcome", outcome)
 	}
 }
 
-func (s *UserService) userFailure(operation string, err error, userID string) error {
+func (s *UserService) userFailure(ctx context.Context, operation string, err error, userID string) error {
 	outcome := "error"
 	if app, ok := apperr.As(err); ok {
 		switch app.Code {
+		case codeValidation:
+			outcome = "invalid"
 		case "email_conflict":
 			outcome = "conflict"
 		case "user_not_found":
 			outcome = "missing"
 		}
 	}
-	s.observeUser(operation, outcome, userID)
+	s.observeUser(ctx, operation, outcome, userID)
 	return err
 }
 

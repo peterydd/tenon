@@ -21,8 +21,11 @@ repo.ReplaceRoles undefined
 repo.BootstrapAdmin undefined
 FAIL
 ```
-
 Behavior tests then covered normalized duplicate handling, stable ordering, not-found, disabled retention and all-family revocation, role replacement rollback/deduplication, fixed admin assignment, password hashing and response redaction, pagination defaults and bounds, canonical IDs, and recorder observations.
+
+## Review Fix Round 1
+
+Management spans and logs now inherit the caller context, carry only fixed operation/outcome attributes plus canonical user IDs, and use contextual logging for request and trace correlation. Invalid caller IDs are omitted from logs and spans, validation observations use the bounded `invalid` outcome, and read/catalog operations use the existing bounded `user_update` metric operation.
 
 ## Verification
 
@@ -39,4 +42,8 @@ gofmt -d examples/identity/internal/repository/users.go examples/identity/intern
 git diff --check
 ok
 ```
+
+## Review Fix Round 1
+
+Management observations now preserve request context for trace and logging correlation, attach bounded operation/outcome/user attributes, omit unvalidated IDs, and classify validation failures as `invalid`. Regression tests cover unsafe IDs and contextual observations.
 

@@ -1,8 +1,10 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,10 @@ import (
 	"github.com/peterydd/tenon/auth"
 	"github.com/peterydd/tenon/auth/password"
 	"github.com/peterydd/tenon/examples/identity/internal/service"
+	"github.com/peterydd/tenon/logging"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type userRecorder struct{ operations []string }
@@ -110,4 +116,80 @@ func TestUserServiceValidationPaginationAndCanonicalIDs(t *testing.T) {
 	if got, err := s.List(context.Background(), service.Page{}); err != nil || len(got) != len(repo.users) {
 		t.Fatalf("users=%+v err=%v", got, err)
 	}
+}
+
+func TestUserServiceRedactsInvalidIDsAndRecordsInvalidOutcome(t *testing.T) {
+	repo := &userRepository{}
+	recorder := &userRecorder{}
+	var logs bytes.Buffer
+	logger, err := logging.New(&logs, logging.Options{Format: logging.FormatJSON, Level: slog.LevelInfo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := service.NewUserService(repo, testHasher(t), recorder, service.WithUserLogger(logger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maliciousID := "not-a-uuid\npassword=secret"
+	if _, err := s.Get(context.Background(), maliciousID); err == nil {
+		t.Fatal("invalid user ID unexpectedly accepted")
+	}
+	if len(recorder.operations) != 1 || recorder.operations[0] != "user_update:invalid" {
+		t.Fatalf("operations=%v", recorder.operations)
+	}
+	if strings.Contains(logs.String(), maliciousID) || strings.Contains(logs.String(), "password=secret") {
+		t.Fatalf("invalid ID leaked into logs: %s", logs.String())
+	}
+}
+
+func TestUserServiceManagementSpanUsesRequestContextAndSafeAttributes(t *testing.T) {
+	repo := &userRepository{users: []service.User{{ID: "019b14d8-0000-7000-8000-000000000010"}}}
+	recorder := &userRecorder{}
+	spanRecorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spanRecorder))
+	s, err := service.NewUserService(repo, testHasher(t), recorder, service.WithUserTracerProvider(provider))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := logging.WithRequestID(context.Background(), "request-123")
+	parentCtx, parent := provider.Tracer("test").Start(ctx, "parent")
+	if _, err := s.List(parentCtx, service.Page{}); err != nil {
+		t.Fatal(err)
+	}
+	parent.End()
+	ended := spanRecorder.Ended()
+	if len(ended) != 2 {
+		t.Fatalf("ended spans=%d", len(ended))
+	}
+	var management sdktrace.ReadOnlySpan
+	for _, span := range ended {
+		if span.Name() == "identity.users.user_update" {
+			management = span
+		}
+	}
+	if management == nil {
+		t.Fatal("management span missing")
+	}
+	var parentSpan sdktrace.ReadOnlySpan
+	for _, span := range ended {
+		if span.Name() == "parent" {
+			parentSpan = span
+		}
+	}
+	if parentSpan == nil || management.Parent().SpanID() != parentSpan.SpanContext().SpanID() {
+		t.Fatalf("management span parent=%s, parent=%s", management.Parent().SpanID(), parentSpan.SpanContext().SpanID())
+	}
+	attrs := management.Attributes()
+	if !hasAttribute(attrs, "operation", "user_update") || !hasAttribute(attrs, "outcome", "success") {
+		t.Fatalf("management attributes=%v", attrs)
+	}
+}
+
+func hasAttribute(attrs []attribute.KeyValue, key, want string) bool {
+	for _, attr := range attrs {
+		if string(attr.Key) == key && attr.Value.AsString() == want {
+			return true
+		}
+	}
+	return false
 }
