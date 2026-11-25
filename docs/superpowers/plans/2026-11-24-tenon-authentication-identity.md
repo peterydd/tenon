@@ -514,7 +514,7 @@ git commit -m "feat(auth): add bounded login limiter"
 - Consumes: `auth.AccessVerifier`, `auth.IdentityResolver`, optional `auth.Recorder`, existing `Abort`/`ErrorHandler`, and `logging.WithUserID`.
 - Produces: `gintransport.AuthOption`, `gintransport.WithAuthRecorder`, `gintransport.NewAuthMiddleware`, `AuthMiddleware.Authenticate`, and `AuthMiddleware.RequirePermissions`.
 
-- [ ] **Step 1: Write failing HTTP middleware contracts**
+- [x] **Step 1: Write failing HTTP middleware contracts**
 
 Build routers with `RequestID`, authentication/authorization, and `ErrorHandler`. Cover no header, multiple headers, wrong scheme/casing, empty token, extra fields, invalid token, resolver failure, disabled/revoked simulation, valid Identity context, user ID logging context, exact all-permission behavior, nil dependencies, invalid permission configuration, recorder calls, and preservation of wrapped causes inside Gin while responses stay safe.
 
@@ -535,13 +535,13 @@ func TestAuthenticationInjectsCurrentIdentity(t *testing.T) {
 
 Assert every 401 includes `WWW-Authenticate: Bearer`, uses `unauthenticated`, and contains neither a token sentinel nor verifier/resolver native text. Assert authenticated missing permissions returns `permission_denied` 403 without the Bearer challenge.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `go test ./transport/gin -run 'TestAuthentication|TestAuthorization' -count=1`
 
 Expected: compilation fails because the middleware API is absent.
 
-- [ ] **Step 3: Implement one explicit middleware object**
+- [x] **Step 3: Implement one explicit middleware object**
 
 ```go
 type AuthOption func(*authOptions) error
@@ -555,7 +555,7 @@ Read `c.Request.Header.Values("Authorization")` and require exactly one value wi
 
 Create safe `apperr.Error` values for 401/403, attach them through `Abort`, and set the challenge before aborting. Record only fixed outcomes: `success`, `missing`, `invalid`, `resolver_error`, `allowed`, and `denied`.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
