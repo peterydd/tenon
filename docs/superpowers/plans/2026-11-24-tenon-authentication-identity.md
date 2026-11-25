@@ -582,7 +582,7 @@ git commit -m "feat(http): add authentication middleware"
 - Consumes: the `auth.Recorder` contract and existing `HTTPMetrics.Register`.
 - Produces: `prometheus.NewAuthMetrics() *AuthMetrics`; `*AuthMetrics` implements both `auth.Recorder` and Prometheus `Collector`.
 
-- [ ] **Step 1: Write failing collector and allowlist tests**
+- [x] **Step 1: Write failing collector and allowlist tests**
 
 Record login success, refresh replay, and authorization denial, register into `HTTPMetrics`, scrape its private Handler, and assert exact metrics:
 
@@ -594,17 +594,17 @@ tenon_authorization_decisions_total{outcome="denied"} 1
 
 Pass attacker-controlled operation/outcome strings and assert they map to literal `other` rather than appearing as labels. Assert duplicate registration retains `AlreadyRegisteredError` through wrapping.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `go test ./observability/prometheus -run 'TestAuthMetrics' -count=1`
 
 Expected: compilation fails because `NewAuthMetrics` is absent.
 
-- [ ] **Step 3: Implement the two-counter collector**
+- [x] **Step 3: Implement the two-counter collector**
 
 Use private `CounterVec` instances and implement `Describe`/`Collect`. Allow operations only from `authentication`, `login`, `refresh`, `logout`, `logout_all`, `bootstrap`, `user_create`, `user_update`, `user_disable`, and `role_replace`. Allow auth outcomes only from `success`, `missing`, `invalid`, `invalid_credentials`, `rate_limited`, `resolver_error`, `replay`, `revoked`, `conflict`, and `error`; authorization outcomes are only `allowed`, `denied`, and `missing`. Map every unknown value to `other` before label lookup.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
