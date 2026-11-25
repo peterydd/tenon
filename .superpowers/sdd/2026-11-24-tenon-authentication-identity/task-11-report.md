@@ -42,8 +42,3 @@ gofmt -d examples/identity/internal/repository/users.go examples/identity/intern
 git diff --check
 ok
 ```
-
-## Review Fix Round 1
-
-Management observations now preserve request context for trace and logging correlation, attach bounded operation/outcome/user attributes, omit unvalidated IDs, and classify validation failures as `invalid`. Regression tests cover unsafe IDs and contextual observations.
-
