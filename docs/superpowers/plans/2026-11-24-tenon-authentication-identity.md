@@ -703,7 +703,7 @@ git commit -m "feat(identity): add models and migrations"
 - Consumes: Task 8 models, native `*gorm.DB`, `gormdb.WithTransaction`, Refresh digests, and a prepare-before-commit callback.
 - Produces: `service.AuthRepository`, `service.LoginUser`, `service.FamilyInput`, `service.RefreshInput`, `service.RotationOutcome`, `service.RotationResult`, `repository.New`, and `*Repository.Resolve`; `*Repository` implements `auth.IdentityResolver`.
 
-- [ ] **Step 1: Define the port in failing repository tests**
+- [x] **Step 1: Define the port in failing repository tests**
 
 The service-owned port is:
 
@@ -731,13 +731,13 @@ type AuthRepository interface {
 
 Write SQLite tests for normalized lookup; transaction-time user status and expected-hash revalidation; atomic password upgrade plus Family creation; concurrent disable/password-change rejection; one-child constraint; valid rotation; expired/revoked/unknown outcomes; replay that commits Family revocation while returning `RotationReplay`; callback failure rolling back use/child creation; idempotent current/all revocation; explicit `PurgeExpired` deleting only Families older than the supplied retention cutoff with their child Tokens; and Resolver rejecting disabled, expired, revoked, mismatched users while returning deduplicated permissions for a valid session.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `CGO_ENABLED=0 go test ./examples/identity/internal/repository -count=1`
 
 Expected: compilation fails because repository/service port packages do not exist.
 
-- [ ] **Step 3: Implement explicit transactional persistence**
+- [x] **Step 3: Implement explicit transactional persistence**
 
 `repository.New(db *gorm.DB) (*Repository, error)` rejects nil and never migrates. Use `WithContext` on every query. `CreateLoginSession` locks and reloads the user inside one transaction, requires `status=active` and a password hash equal to the expected hash from login verification, optionally writes the upgraded hash, then creates Family/token. A concurrent disable or password change aborts session creation. Repository assigns the method's user ID and Family expiry to the new persistence rows instead of trusting duplicate caller fields.
 
@@ -747,7 +747,7 @@ Expected: compilation fails because repository/service port packages do not exis
 
 `PurgeExpired` deletes only Families whose absolute expiry is at or before the caller-supplied cutoff; foreign-key cascade removes their Refresh Tokens. It never starts a timer or background goroutine.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
