@@ -853,7 +853,7 @@ git commit -m "feat(identity): add authentication service"
 - Consumes: the shared Repository, `password.Hasher`, auth Recorder, UUID generation, and fixed catalog keys.
 - Produces: `service.UserRepository`, `service.UserService`, user/role/permission DTOs, pagination, `Create`, `Get`, `List`, `UpdateEmail`, `Disable`, `ReplaceRoles`, `ListRoles`, `ListPermissions`, and `BootstrapAdmin`.
 
-- [ ] **Step 1: Write failing Repository and Service behavior tests**
+- [x] **Step 1: Write failing Repository and Service behavior tests**
 
 Define and test:
 
@@ -880,13 +880,13 @@ Repository tests cover unique email classification, stable ordering, bounded lim
 
 Service tests cover password hashing without response leakage, pagination default 50/max 100, canonical UUID validation, email normalization, 404/409 mappings, no physical delete, exact role replacement, and audit/metrics redaction.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `CGO_ENABLED=0 go test ./examples/identity/internal/repository ./examples/identity/internal/service -run 'TestUser|TestRole|TestBootstrap' -count=1`
 
 Expected: compilation fails because user/RBAC APIs are absent.
 
-- [ ] **Step 3: Implement management transactions and services**
+- [x] **Step 3: Implement management transactions and services**
 
 `DisableUser` updates only active users and revokes every nonrevoked Family in the same transaction. `ReplaceRoles` verifies every supplied role ID exists before deleting old joins, deduplicates IDs, and then inserts the complete replacement set. `BootstrapAdmin` creates and assigns in one transaction and returns a conflict for an existing normalized email; it never resets credentials.
 
@@ -909,7 +909,7 @@ func (s *UserService) ListPermissions(context.Context) ([]Permission, error)
 func (s *UserService) BootstrapAdmin(context.Context, string, string) (User, error)
 ```
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
