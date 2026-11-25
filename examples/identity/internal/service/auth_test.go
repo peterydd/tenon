@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/peterydd/tenon/auth/password"
 	"github.com/peterydd/tenon/auth/token"
 	"github.com/peterydd/tenon/examples/identity/internal/service"
+	"gorm.io/gorm"
 )
 
 type authRepoFake struct {
@@ -28,7 +30,9 @@ type authRepoFake struct {
 	logoutAll    string
 }
 
-func (f *authRepoFake) FindLoginUser(context.Context, string) (service.LoginUser, error) { return f.user, f.findErr }
+func (f *authRepoFake) FindLoginUser(context.Context, string) (service.LoginUser, error) {
+	return f.user, f.findErr
+}
 func (f *authRepoFake) CreateLoginSession(context.Context, string, string, *string, service.FamilyInput, service.RefreshInput) error {
 	f.created = true
 	return f.createErr
@@ -56,8 +60,10 @@ type limiterFake struct {
 	success int
 }
 
-func (f *limiterFake) Allow(context.Context, auth.LoginAttempt) (time.Duration, error) { return f.delay, f.err }
-func (f *limiterFake) Success(context.Context, auth.LoginAttempt) error                 { f.success++; return nil }
+func (f *limiterFake) Allow(context.Context, auth.LoginAttempt) (time.Duration, error) {
+	return f.delay, f.err
+}
+func (f *limiterFake) Success(context.Context, auth.LoginAttempt) error { f.success++; return nil }
 
 type recorderFake struct{ events [][2]string }
 
@@ -122,14 +128,78 @@ func TestAuthServiceInvalidCredentialsAreIndistinguishable(t *testing.T) {
 	if _, err := newService(base, nil).Login(context.Background(), "person@example.test", "wrong wrong wrong", "cli"); err == nil {
 		t.Fatal("wrong password unexpectedly succeeded")
 	}
-	if _, err := newService(service.LoginUser{}, errors.New("not found")).Login(context.Background(), "person@example.test", "wrong wrong wrong", "cli"); err == nil {
+	if _, err := newService(service.LoginUser{}, gorm.ErrRecordNotFound).Login(context.Background(), "person@example.test", "wrong wrong wrong", "cli"); err == nil {
 		t.Fatal("missing user unexpectedly succeeded")
+	}
+}
+
+func TestAuthServicePreservesInfrastructureCauseWithoutLeakingIt(t *testing.T) {
+	h, tm := testManagers(t)
+	dbErr := errors.New("database connection secret")
+	repo := &authRepoFake{findErr: dbErr}
+	s, err := service.NewAuthService(repo, h, tm, &limiterFake{}, &recorderFake{}, service.AuthConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Login(context.Background(), "person@example.test", "correct horse battery", "cli")
+	if err == nil || !errors.Is(err, dbErr) {
+		t.Fatalf("err=%v errors.Is=%v", err, errors.Is(err, dbErr))
+	}
+	if strings.Contains(err.Error(), "database connection secret") {
+		t.Fatalf("native cause leaked: %v", err)
+	}
+}
+
+func TestAuthServiceRejectsUnsafeLogoutAllSubject(t *testing.T) {
+	h, tm := testManagers(t)
+	repo := &authRepoFake{}
+	s, err := service.NewAuthService(repo, h, tm, &limiterFake{}, &recorderFake{}, service.AuthConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LogoutAll(context.Background(), "person@example.test"); err == nil {
+		t.Fatal("unsafe subject unexpectedly accepted")
+	}
+	if repo.logoutAll != "" {
+		t.Fatalf("unsafe subject reached repository: %q", repo.logoutAll)
+	}
+}
+
+func TestAuthServiceRejectsNegativeLimiterDelay(t *testing.T) {
+	h, tm := testManagers(t)
+	repo := &authRepoFake{}
+	s, err := service.NewAuthService(repo, h, tm, &limiterFake{delay: -time.Second}, &recorderFake{}, service.AuthConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Login(context.Background(), "person@example.test", "correct horse battery", "cli"); err == nil {
+		t.Fatal("negative limiter delay unexpectedly allowed")
+	}
+	if repo.created {
+		t.Fatal("session created after limiter failure")
+	}
+}
+
+func TestAuthServiceObservesCanceledLogin(t *testing.T) {
+	h, tm := testManagers(t)
+	recorder := &recorderFake{}
+	s, err := service.NewAuthService(&authRepoFake{}, h, tm, &limiterFake{}, recorder, service.AuthConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Login(ctx, "person@example.test", "correct horse battery", "cli"); err == nil {
+		t.Fatal("canceled login unexpectedly succeeded")
+	}
+	if len(recorder.events) != 1 || recorder.events[0] != [2]string{"login", "error"} {
+		t.Fatalf("events=%v", recorder.events)
 	}
 }
 
 func TestAuthServiceRefreshPrepareFailureReturnsNoMaterial(t *testing.T) {
 	h, tm := testManagers(t)
-	repo := &authRepoFake{rotate: service.RotationResult{Outcome: service.RotationRotated, UserID: "019b14d8-0000-7000-8000-000000000010", FamilyID: "019b14d8-0000-7000-8000-000000000011", FamilyExpiresAt: time.Unix(1700000000, 0).Add(24 * time.Hour)}, rotateFn: func(prepare func(string, string) error) error {
+	repo := &authRepoFake{rotateErr: errors.New("rollback"), rotate: service.RotationResult{Outcome: service.RotationRotated, UserID: "019b14d8-0000-7000-8000-000000000010", FamilyID: "019b14d8-0000-7000-8000-000000000011", FamilyExpiresAt: time.Unix(1700000000, 0).Add(24 * time.Hour)}, rotateFn: func(prepare func(string, string) error) error {
 		return prepare("019b14d8-0000-7000-8000-000000000010", "019b14d8-0000-7000-8000-000000000011")
 	}}
 	s, err := service.NewAuthService(repo, h, tm, &limiterFake{}, &recorderFake{}, service.AuthConfig{}, service.WithAuthIDGenerator(sequenceIDs("019b14d8-0000-7000-8000-000000000012")))
