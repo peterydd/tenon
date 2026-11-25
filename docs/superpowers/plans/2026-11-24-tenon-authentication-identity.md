@@ -777,7 +777,7 @@ git commit -m "feat(identity): add session repository"
 - Consumes: `service.AuthRepository`, `password.Hasher`, `token.Manager`, `auth.AttemptLimiter`, `auth.Recorder`, contextual `slog`, explicit tracer provider, clock, and UUID generator.
 - Produces: `service.AuthConfig`, `service.AuthOption`, `service.AuthService`, `service.TokenPair`, `service.NewAuthService`, `Login`, `Refresh`, `Logout`, and `LogoutAll`.
 
-- [ ] **Step 1: Write failing service tests with narrow fakes**
+- [x] **Step 1: Write failing service tests with narrow fakes**
 
 Use low valid Argon2 parameters and fixed time/UUID generation. Assert:
 
@@ -790,13 +790,13 @@ Use low valid Argon2 parameters and fixed time/UUID generation. Assert:
 - current logout is idempotent and all-session logout uses the authenticated subject;
 - audit logs and in-memory spans contain stable operation/outcome, user/Family IDs where permitted, Request/Trace IDs, and no email/password/token/digest/native error sentinel.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `go test ./examples/identity/internal/service -run 'TestAuth' -count=1`
 
 Expected: compilation fails because `AuthService` is absent.
 
-- [ ] **Step 3: Implement exact service APIs and safe errors**
+- [x] **Step 3: Implement exact service APIs and safe errors**
 
 ```go
 type TokenPair struct {
@@ -824,7 +824,7 @@ Normalize email by trim, `net/mail` syntax validation without display names, and
 
 Build fixed `apperr.Error` responses: `invalid_credentials` 401, `unauthenticated` 401, `rate_limited` 429, `validation_error` 400, and safe 500/503. Do not place causes in logs; preserve them only through error wrapping.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
