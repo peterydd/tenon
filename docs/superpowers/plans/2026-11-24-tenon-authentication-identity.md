@@ -635,7 +635,7 @@ git commit -m "feat(observability): add auth metrics"
 - Consumes: `database/migrate.Runner`, UUID strings, and native timestamp/binary types.
 - Produces: seven GORM persistence models and embedded reversible migrations with identical logical schema/catalog data.
 
-- [ ] **Step 1: Write failing SQLite migration and model tests**
+- [x] **Step 1: Write failing SQLite migration and model tests**
 
 Open a temporary pure-Go SQLite database, run embedded `sqlite` migrations, and assert all seven tables, unique email/role/permission/digest/parent constraints, foreign keys, fixed catalog rows, and reversible `DownTo(0)`. Assert the `admin` role owns exactly four permissions and no model invokes `AutoMigrate`.
 
@@ -649,13 +649,13 @@ roles.read:       019b14d8-0000-7000-8000-000000000004
 permissions.read: 019b14d8-0000-7000-8000-000000000005
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `CGO_ENABLED=0 go test ./examples/identity/migrations -count=1`
 
 Expected: compilation fails because the Identity migrations package does not exist.
 
-- [ ] **Step 3: Implement models and all three SQL migrations**
+- [x] **Step 3: Implement models and all three SQL migrations**
 
 Define `User`, `Role`, `Permission`, `UserRole`, `RolePermission`, `TokenFamily`, and `RefreshToken`, with explicit `TableName` methods. Models contain persistence fields/tags only and no hooks or business logic.
 
@@ -673,7 +673,7 @@ refresh_tokens(id PK, family_id FK, parent_id UNIQUE self-FK, token_digest UNIQU
 
 Use `CHAR(36)` and `BINARY(32)` in MySQL, `VARCHAR(36)` and `BYTEA` in PostgreSQL, and `TEXT` and `BLOB` in SQLite. Add indexes for normalized email, Family user/status lookup, Refresh Family lookup, and expiration cleanup. Down drops in reverse dependency order. Seed the exact IDs and role-permission pairs above in Up; do not seed a user.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
