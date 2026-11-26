@@ -7,15 +7,19 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -54,6 +58,7 @@ const (
 type integrationDatabase struct {
 	database *gormdb.Database
 	dialect  migrate.Dialect
+	dsn      string
 	cleanup  func()
 }
 
@@ -120,6 +125,7 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 	if _, err := users.BootstrapAdmin(ctx, "admin@example.test", "different password"); err == nil {
 		t.Fatal("bootstrap reset or replaced an existing administrator")
 	}
+	assertIdentityServerLifecycle(t, contract)
 	assertIdentityHTTPContract(t, authService, users, repo, tokenManager)
 
 	// A second account gives the contract independent Families and lets us
@@ -157,6 +163,13 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 	}
 	if err := users.ReplaceRoles(ctx, member.ID, []string{identityAdminRoleID, identityAdminRoleID}); err != nil {
 		t.Fatal(err)
+	}
+	if err := users.ReplaceRoles(ctx, member.ID, []string{newIdentityID(t)}); err == nil {
+		t.Fatal("role replacement accepted a non-existent role id")
+	}
+	retained, err := users.Get(ctx, member.ID)
+	if err != nil || len(retained.Roles) != 1 || retained.Roles[0].ID != identityAdminRoleID {
+		t.Fatalf("invalid role replacement changed assignments: user=%+v err=%v", retained, err)
 	}
 	identity, err := repo.Resolve(ctx, member.ID, firstCredential.SessionID())
 	if err != nil || !identity.HasPermission("users.write") {
@@ -318,6 +331,125 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 	assertIdentityTablesAbsent(t, ctx, gormHandle, contract.dialect)
 }
 
+func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
+	t.Helper()
+	if contract.dsn == "" {
+		t.Skip("server lifecycle contract requires a connection string from the disposable database harness")
+	}
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.Clean(filepath.Join(root, "../.."))
+	buildCtx, buildCancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer buildCancel()
+	binary := filepath.Join(t.TempDir(), "tenon-identity-server")
+	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, "./examples/identity/server")
+	build.Dir = root
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build identity server: %v", err)
+	} else if len(output) != 0 {
+		t.Logf("identity server build output: %s", strings.TrimSpace(string(output)))
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("server lifecycle listener unavailable: %v", err)
+	}
+	address := listener.Addr().String()
+	_ = listener.Close()
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicEncoded, err := json.Marshal(map[string]string{"integration": base64.StdEncoding.EncodeToString(publicKey)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := append([]string{}, os.Environ()...)
+	env = append(env,
+		"TENON_DATABASE_DIALECT="+string(contract.dialect),
+		"TENON_DATABASE_DSN="+contract.dsn,
+		"TENON_AUTH_ISSUER=tenon-integration",
+		"TENON_AUTH_AUDIENCE=tenon-integration",
+		"TENON_AUTH_ACTIVE_KID=integration",
+		"TENON_AUTH_PRIVATE_KEY_BASE64="+base64.StdEncoding.EncodeToString(privateKey),
+		"TENON_AUTH_PUBLIC_KEYS_JSON="+string(publicEncoded),
+		"TENON_HTTP_ADDR="+address,
+		"TENON_HTTP_SHUTDOWN_TIMEOUT=5s",
+	)
+	command := exec.Command(binary)
+	command.Dir = root
+	command.Env = env
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if command.Process != nil {
+			_ = command.Process.Kill()
+		}
+		_ = command.Wait()
+	})
+	baseURL := "http://" + address
+	client := &http.Client{Timeout: 2 * time.Second}
+	deadline := time.Now().Add(30 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		response, requestErr := client.Get(baseURL + "/readyz")
+		if requestErr == nil {
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("identity server readiness timeout: %s", output.String())
+	}
+	response, err := client.Get(baseURL + "/livez")
+	if err != nil || response.StatusCode != http.StatusOK {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+		t.Fatalf("identity server did not become live: status=%v err=%v", responseStatus(response), err)
+	}
+	_ = response.Body.Close()
+	for _, path := range []string{"/readyz", "/metrics"} {
+		response, err := client.Get(baseURL + path)
+		if err != nil || response.StatusCode != http.StatusOK {
+			if response != nil {
+				_ = response.Body.Close()
+			}
+			t.Fatalf("identity server %s status=%v err=%v", path, responseStatus(response), err)
+		}
+		_ = response.Body.Close()
+	}
+	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	wait := make(chan error, 1)
+	go func() { wait <- command.Wait() }()
+	select {
+	case err := <-wait:
+		if err != nil {
+			t.Fatalf("identity server SIGTERM exit: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("identity server did not shut down after SIGTERM")
+	}
+}
+
+func responseStatus(response *http.Response) any {
+	if response == nil {
+		return "none"
+	}
+	return response.StatusCode
+}
+
 func assertIdentityHTTPContract(t *testing.T, authService *service.AuthService, users *service.UserService, repo *repository.Repository, tokenManager *token.Manager) {
 	t.Helper()
 	middleware, err := gintransport.NewAuthMiddleware(tokenManager, repo)
@@ -359,6 +491,123 @@ func assertIdentityHTTPContract(t *testing.T, authService *service.AuthService, 
 	if usersResponse.Code != http.StatusOK {
 		t.Fatalf("authorized users status=%d body=%s", usersResponse.Code, usersResponse.Body.String())
 	}
+
+	unauthenticated := httptest.NewRecorder()
+	router.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodGet, "/v1/users", nil))
+	if unauthenticated.Code != http.StatusUnauthorized || unauthenticated.Header().Get("WWW-Authenticate") != "Bearer" || !strings.Contains(unauthenticated.Body.String(), "unauthenticated") {
+		t.Fatalf("unauthenticated response status=%d challenge=%q body=%s", unauthenticated.Code, unauthenticated.Header().Get("WWW-Authenticate"), unauthenticated.Body.String())
+	}
+	if strings.Contains(unauthenticated.Body.String(), "integration password") || strings.Contains(unauthenticated.Body.String(), "admin@example.test") {
+		t.Fatalf("unauthenticated response leaked secrets: %s", unauthenticated.Body.String())
+	}
+
+	member, err := users.Create(context.Background(), "read-only@example.test", "read-only password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberPair, err := authService.Login(context.Background(), member.Email, "read-only password", "http-contract")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedRequest := httptest.NewRequest(http.MethodGet, "/v1/users", nil)
+	deniedRequest.Header.Set("Accept", "application/json")
+	deniedRequest.Header.Set("Authorization", "Bearer "+memberPair.AccessToken)
+	deniedResponse := httptest.NewRecorder()
+	router.ServeHTTP(deniedResponse, deniedRequest)
+	if deniedResponse.Code != http.StatusForbidden || strings.Contains(deniedResponse.Header().Get("WWW-Authenticate"), "Bearer") || !strings.Contains(deniedResponse.Body.String(), "permission_denied") {
+		t.Fatalf("permission denial status=%d challenge=%q body=%s", deniedResponse.Code, deniedResponse.Header().Get("WWW-Authenticate"), deniedResponse.Body.String())
+	}
+	if err := users.Disable(context.Background(), member.ID); err != nil {
+		t.Fatal(err)
+	}
+	disabledRequest := httptest.NewRequest(http.MethodGet, "/v1/users", nil)
+	disabledRequest.Header.Set("Accept", "application/json")
+	disabledRequest.Header.Set("Authorization", "Bearer "+memberPair.AccessToken)
+	disabledResponse := httptest.NewRecorder()
+	router.ServeHTTP(disabledResponse, disabledRequest)
+	if disabledResponse.Code != http.StatusUnauthorized || disabledResponse.Header().Get("WWW-Authenticate") != "Bearer" {
+		t.Fatalf("disabled user response status=%d challenge=%q body=%s", disabledResponse.Code, disabledResponse.Header().Get("WWW-Authenticate"), disabledResponse.Body.String())
+	}
+
+	invalidLoginRequest := func() *http.Request {
+		request := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewBufferString(`{"email":"admin@example.test","password":"wrong integration password"}`))
+		request.Header.Set("Content-Type", "application/json")
+		return request
+	}
+	invalidLogin := httptest.NewRecorder()
+	router.ServeHTTP(invalidLogin, invalidLoginRequest())
+	if invalidLogin.Code != http.StatusUnauthorized || invalidLogin.Header().Get("WWW-Authenticate") != "Bearer" || invalidLogin.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("invalid login status=%d challenge=%q cache-control=%q", invalidLogin.Code, invalidLogin.Header().Get("WWW-Authenticate"), invalidLogin.Header().Get("Cache-Control"))
+	}
+	if strings.Contains(invalidLogin.Body.String(), "admin@example.test") || strings.Contains(invalidLogin.Body.String(), "wrong integration password") {
+		t.Fatalf("invalid login leaked credentials: %s", invalidLogin.Body.String())
+	}
+	var limited *httptest.ResponseRecorder
+	for i := 0; i < 105; i++ {
+		limited = httptest.NewRecorder()
+		router.ServeHTTP(limited, invalidLoginRequest())
+		if limited.Code == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if limited == nil || limited.Code != http.StatusTooManyRequests || limited.Header().Get("Retry-After") == "" || limited.Header().Get("Cache-Control") != "no-store" {
+		if limited == nil {
+			t.Fatal("rate-limit response was not produced")
+		}
+		t.Fatalf("rate-limit status=%d retry-after=%q cache-control=%q body=%s", limited.Code, limited.Header().Get("Retry-After"), limited.Header().Get("Cache-Control"), limited.Body.String())
+	}
+	if strings.Contains(limited.Body.String(), "admin@example.test") || strings.Contains(limited.Body.String(), "wrong integration password") {
+		t.Fatalf("rate-limit response leaked credentials: %s", limited.Body.String())
+	}
+	badRefreshRequest := httptest.NewRequest(http.MethodPost, "/v1/auth/refresh", bytes.NewBufferString(`{"refresh_token":"invalid"}`))
+	badRefreshRequest.Header.Set("Content-Type", "application/json")
+	badRefreshResponse := httptest.NewRecorder()
+	router.ServeHTTP(badRefreshResponse, badRefreshRequest)
+	if badRefreshResponse.Code != http.StatusUnauthorized || badRefreshResponse.Header().Get("WWW-Authenticate") != "Bearer" || badRefreshResponse.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("invalid refresh status=%d challenge=%q cache-control=%q body=%s", badRefreshResponse.Code, badRefreshResponse.Header().Get("WWW-Authenticate"), badRefreshResponse.Header().Get("Cache-Control"), badRefreshResponse.Body.String())
+	}
+	if strings.Contains(badRefreshResponse.Body.String(), "invalid\"") || strings.Contains(badRefreshResponse.Body.String(), "admin@example.test") {
+		t.Fatalf("invalid refresh leaked token/email: %s", badRefreshResponse.Body.String())
+	}
+
+	refreshBody := bytes.NewBufferString(`{"refresh_token":"` + loginPayloadRefresh(loginResponse.Body.Bytes()) + `"}`)
+	refreshRequest := httptest.NewRequest(http.MethodPost, "/v1/auth/refresh", refreshBody)
+	refreshRequest.Header.Set("Content-Type", "application/json")
+	refreshResponse := httptest.NewRecorder()
+	router.ServeHTTP(refreshResponse, refreshRequest)
+	if refreshResponse.Code != http.StatusOK || refreshResponse.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("JSON refresh status=%d cache-control=%q body=%s", refreshResponse.Code, refreshResponse.Header().Get("Cache-Control"), refreshResponse.Body.String())
+	}
+	var refreshPayload struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(refreshResponse.Body.Bytes(), &refreshPayload); err != nil || refreshPayload.AccessToken == "" {
+		t.Fatalf("JSON refresh payload=%s err=%v", refreshResponse.Body.String(), err)
+	}
+	logoutBody := bytes.NewBufferString(`{"refresh_token":"` + loginPayloadRefresh(refreshResponse.Body.Bytes()) + `"}`)
+	logoutRequest := httptest.NewRequest(http.MethodPost, "/v1/auth/logout", logoutBody)
+	logoutRequest.Header.Set("Content-Type", "application/json")
+	logoutResponse := httptest.NewRecorder()
+	router.ServeHTTP(logoutResponse, logoutRequest)
+	if logoutResponse.Code != http.StatusNoContent || logoutResponse.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("JSON logout status=%d cache-control=%q body=%s", logoutResponse.Code, logoutResponse.Header().Get("Cache-Control"), logoutResponse.Body.String())
+	}
+	postLogoutRequest := httptest.NewRequest(http.MethodGet, "/v1/users", nil)
+	postLogoutRequest.Header.Set("Accept", "application/json")
+	postLogoutRequest.Header.Set("Authorization", "Bearer "+refreshPayload.AccessToken)
+	postLogoutResponse := httptest.NewRecorder()
+	router.ServeHTTP(postLogoutResponse, postLogoutRequest)
+	if postLogoutResponse.Code != http.StatusUnauthorized || postLogoutResponse.Header().Get("WWW-Authenticate") != "Bearer" {
+		t.Fatalf("revoked credential status=%d challenge=%q", postLogoutResponse.Code, postLogoutResponse.Header().Get("WWW-Authenticate"))
+	}
+}
+
+func loginPayloadRefresh(body []byte) string {
+	var payload struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = json.Unmarshal(body, &payload)
+	return payload.RefreshToken
 }
 
 func newIdentityServices(t *testing.T, gormDB *gorm.DB) (*repository.Repository, *service.UserService, *service.AuthService, *token.Manager) {
@@ -429,6 +678,75 @@ func assertIdentitySchema(t *testing.T, ctx context.Context, db *gorm.DB) {
 	if roleCount != 1 || permissionCount != 4 || pairCount != 4 || userCount != 0 {
 		t.Fatalf("catalog counts role=%d permissions=%d pairs=%d users=%d", roleCount, permissionCount, pairCount, userCount)
 	}
+	roleKeyColumn := "`key`"
+	if db.Dialector.Name() == "postgres" {
+		roleKeyColumn = "key"
+	}
+	var roleID string
+	if err := db.WithContext(ctx).Raw("SELECT id FROM roles WHERE "+roleKeyColumn+" = ?", "admin").Scan(&roleID).Error; err != nil || roleID != identityAdminRoleID {
+		t.Fatalf("admin role id=%s err=%v", roleID, err)
+	}
+	var seeds []struct {
+		ID  string `gorm:"column:id"`
+		Key string `gorm:"column:key"`
+	}
+	if err := db.WithContext(ctx).Raw("SELECT id, " + roleKeyColumn + " AS key FROM permissions ORDER BY id").Scan(&seeds).Error; err != nil {
+		t.Fatal(err)
+	}
+	wantSeeds := []struct{ id, key string }{
+		{usersReadID, "users.read"}, {usersWriteID, "users.write"}, {rolesReadID, "roles.read"}, {permissionsReadID, "permissions.read"},
+	}
+	if len(seeds) != len(wantSeeds) {
+		t.Fatalf("permission seeds=%+v", seeds)
+	}
+	for i, seed := range seeds {
+		if seed.ID != wantSeeds[i].id || seed.Key != wantSeeds[i].key {
+			t.Fatalf("permission seed[%d]=%+v want id=%s key=%s", i, seed, wantSeeds[i].id, wantSeeds[i].key)
+		}
+		var pairCount int64
+		if err := db.WithContext(ctx).Table("role_permissions").Where("role_id = ? AND permission_id = ?", identityAdminRoleID, seed.ID).Count(&pairCount).Error; err != nil || pairCount != 1 {
+			t.Fatalf("admin seed pair for %s count=%d err=%v", seed.Key, pairCount, err)
+		}
+	}
+	type columnContract struct {
+		Table  string
+		Name   string
+		Type   string
+		Native string
+		Size   int64
+	}
+	var columns []struct {
+		Table  string `gorm:"column:table_name"`
+		Name   string `gorm:"column:column_name"`
+		Type   string `gorm:"column:data_type"`
+		Native string `gorm:"column:column_type"`
+		Size   *int64 `gorm:"column:character_maximum_length"`
+	}
+	query := "SELECT table_name, column_name, data_type, column_type, character_maximum_length FROM information_schema.columns WHERE table_schema = DATABASE() AND ((table_name = 'users' AND column_name = 'id') OR (table_name = 'refresh_tokens' AND column_name = 'token_digest'))"
+	if db.Dialector.Name() == "postgres" {
+		query = "SELECT table_name, column_name, data_type, udt_name AS column_type, character_maximum_length FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'users' AND column_name = 'id') OR (table_name = 'refresh_tokens' AND column_name = 'token_digest'))"
+	}
+	if err := db.WithContext(ctx).Raw(query).Scan(&columns).Error; err != nil {
+		t.Fatal(err)
+	}
+	gotColumns := make(map[string]columnContract, len(columns))
+	for _, column := range columns {
+		contract := columnContract{Table: column.Table, Name: column.Name, Type: strings.ToLower(column.Type), Native: strings.ToLower(column.Native)}
+		if column.Size != nil {
+			contract.Size = *column.Size
+		}
+		gotColumns[column.Table+"."+column.Name] = contract
+	}
+	wantIDType, wantDigestType := "char(36)", "binary(32)"
+	if db.Dialector.Name() == "postgres" {
+		wantIDType, wantDigestType = "varchar", "bytea"
+	}
+	if id := gotColumns["users.id"]; id.Native != wantIDType || (db.Dialector.Name() == "postgres" && id.Size != 36) {
+		t.Fatalf("users.id native type=%+v", id)
+	}
+	if digest := gotColumns["refresh_tokens.token_digest"]; digest.Native != wantDigestType {
+		t.Fatalf("refresh_tokens.token_digest native type=%+v", digest)
+	}
 }
 
 func assertIdentityConstraints(t *testing.T, ctx context.Context, db *gorm.DB) {
@@ -454,6 +772,18 @@ func assertIdentityConstraints(t *testing.T, ctx context.Context, db *gorm.DB) {
 	if err := db.WithContext(ctx).Create(&model.TokenFamily{ID: newIdentityID(t), UserID: newIdentityID(t), ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()}).Error; err == nil {
 		t.Fatal("foreign key accepted missing user")
 	}
+	if err := db.WithContext(ctx).Create(&model.UserRole{UserID: u1, RoleID: newIdentityID(t)}).Error; err == nil {
+		t.Fatal("user_roles foreign key accepted missing role")
+	}
+	if err := db.WithContext(ctx).Create(&model.UserRole{UserID: newIdentityID(t), RoleID: identityAdminRoleID}).Error; err == nil {
+		t.Fatal("user_roles foreign key accepted missing user")
+	}
+	if err := db.WithContext(ctx).Create(&model.RolePermission{RoleID: newIdentityID(t), PermissionID: usersReadID}).Error; err == nil {
+		t.Fatal("role_permissions foreign key accepted missing role")
+	}
+	if err := db.WithContext(ctx).Create(&model.RolePermission{RoleID: identityAdminRoleID, PermissionID: newIdentityID(t)}).Error; err == nil {
+		t.Fatal("role_permissions foreign key accepted missing permission")
+	}
 	roleID, permissionID := newIdentityID(t), newIdentityID(t)
 	if err := db.WithContext(ctx).Create(&model.Role{ID: roleID, Key: "constraint", Name: "Constraint", Description: "constraint", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error; err != nil {
 		t.Fatal(err)
@@ -475,6 +805,14 @@ func assertIdentityConstraints(t *testing.T, ctx context.Context, db *gorm.DB) {
 	if err := db.WithContext(ctx).Create(&model.RolePermission{RoleID: roleID, PermissionID: permissionID}).Error; err != nil {
 		t.Fatal(err)
 	}
+	for _, row := range []any{
+		&model.UserRole{UserID: u1, RoleID: roleID},
+		&model.RolePermission{RoleID: roleID, PermissionID: permissionID},
+	} {
+		if err := db.WithContext(ctx).Create(row).Error; err == nil {
+			t.Fatal("join primary-key uniqueness constraint accepted duplicate")
+		}
+	}
 	familyID := newIdentityID(t)
 	if err := db.WithContext(ctx).Create(&model.TokenFamily{ID: familyID, UserID: u1, ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()}).Error; err != nil {
 		t.Fatal(err)
@@ -494,12 +832,16 @@ func assertIdentityConstraints(t *testing.T, ctx context.Context, db *gorm.DB) {
 	for _, row := range []any{
 		&model.RefreshToken{ID: newIdentityID(t), FamilyID: familyID, TokenDigest: digest, ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()},
 		&model.RefreshToken{ID: newIdentityID(t), FamilyID: familyID, ParentID: &parent, TokenDigest: childDigest, ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()},
+		&model.RefreshToken{ID: newIdentityID(t), FamilyID: newIdentityID(t), TokenDigest: []byte(strings.Repeat("x", 32)), ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()},
+		&model.RefreshToken{ID: newIdentityID(t), FamilyID: familyID, ParentID: ptrString(newIdentityID(t)), TokenDigest: []byte(strings.Repeat("y", 32)), ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()},
 	} {
 		if err := db.WithContext(ctx).Create(row).Error; err == nil {
-			t.Fatal("refresh token uniqueness constraint accepted duplicate")
+			t.Fatal("refresh token foreign key or uniqueness constraint accepted invalid row")
 		}
 	}
 }
+
+func ptrString(value string) *string { return &value }
 
 func assertIdentityTablesAbsent(t *testing.T, ctx context.Context, db *gorm.DB, dialect migrate.Dialect) {
 	t.Helper()
@@ -532,10 +874,12 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var dialector gorm.Dialector
+	var dsn string
 	var cleanup func()
 	switch dialect {
 	case migrate.DialectMySQL:
-		if dsn := os.Getenv("TENON_TEST_MYSQL_DSN"); dsn != "" {
+		if envDSN := os.Getenv("TENON_TEST_MYSQL_DSN"); envDSN != "" {
+			dsn = envDSN
 			dialector = mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 			cleanup = func() {}
 		} else {
@@ -545,10 +889,11 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 				container, err = tcmysql.Run(ctx, "mysql:8.4", tcmysql.WithDatabase("tenon"), tcmysql.WithUsername("tenon"), tcmysql.WithPassword("tenon"))
 			}
 			if err == nil && container != nil {
-				dsn, dsnErr := container.ConnectionString(ctx, "parseTime=true")
+				containerDSN, dsnErr := container.ConnectionString(ctx, "parseTime=true")
 				if dsnErr != nil {
 					t.Fatal(dsnErr)
 				}
+				dsn = containerDSN
 				dialector = mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 				cleanup = func() { testcontainers.CleanupContainer(t, container) }
 			} else {
@@ -556,7 +901,8 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 			}
 		}
 	case migrate.DialectPostgres:
-		if dsn := os.Getenv("TENON_TEST_POSTGRES_DSN"); dsn != "" {
+		if envDSN := os.Getenv("TENON_TEST_POSTGRES_DSN"); envDSN != "" {
+			dsn = envDSN
 			var err error
 			dialector, err = externalPostgresDialector(dsn)
 			if err != nil {
@@ -570,10 +916,11 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 				container, err = tcpostgres.Run(ctx, "postgres:17-alpine", tcpostgres.WithDatabase("tenon"), tcpostgres.WithUsername("tenon"), tcpostgres.WithPassword("tenon"), tcpostgres.BasicWaitStrategies())
 			}
 			if err == nil && container != nil {
-				dsn, dsnErr := container.ConnectionString(ctx, "sslmode=disable")
+				containerDSN, dsnErr := container.ConnectionString(ctx, "sslmode=disable")
 				if dsnErr != nil {
 					t.Fatal(dsnErr)
 				}
+				dsn = containerDSN
 				dialector = postgres.Open(dsn)
 				cleanup = func() { testcontainers.CleanupContainer(t, container) }
 			} else {
@@ -599,7 +946,7 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 		cleanup()
 		t.Fatal(err)
 	}
-	return integrationDatabase{database: database, dialect: dialect, cleanup: cleanup}
+	return integrationDatabase{database: database, dialect: dialect, dsn: dsn, cleanup: cleanup}
 }
 
 func externalPostgresDialector(dsn string) (gorm.Dialector, error) {
@@ -613,14 +960,18 @@ func dockerAvailable() bool {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return false
 	}
-	return exec.Command("docker", "info").Run() == nil
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "docker", "info").Run() == nil
 }
 
 func appleContainerStatus() string {
 	if _, err := exec.LookPath("container"); err != nil {
 		return "container command not found"
 	}
-	output, err := exec.Command("container", "image", "ls").CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "container", "image", "ls").CombinedOutput()
 	if err != nil {
 		message := strings.TrimSpace(string(output))
 		if message == "" {
