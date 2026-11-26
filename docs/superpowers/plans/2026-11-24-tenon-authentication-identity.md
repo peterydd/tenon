@@ -937,19 +937,19 @@ git commit -m "feat(identity): add user and RBAC services"
 - Consumes: Task 6 `AuthMiddleware`, Task 10 `AuthService`, Task 11 `UserService`, existing Gin `Abort`/`ErrorHandler`, and trusted `ClientIP`.
 - Produces: narrow `identityhttp.AuthService`/`UserService` handler ports, `identityhttp.New`, `Handler.RegisterRoutes(gin.IRoutes) error`, and the exact `/v1` API from the spec.
 
-- [ ] **Step 1: Write failing endpoint and redaction tests**
+- [x] **Step 1: Write failing endpoint and redaction tests**
 
 Use fake services and real auth middleware. Cover strict JSON content type/body size/unknown fields/trailing values; login/refresh token response shape and `Cache-Control: no-store`; logout 204; logout-all/me authentication; list default/max pagination; create/get/update/disable/replace-roles; role/permission lists; exact permission gates; 400/401/403/404/409/429; `WWW-Authenticate`; `Retry-After`; and request cancellation.
 
 For every error path, combine recorder body, headers, captured logs, and spans and assert absence of password, email-existence sentinel, Access/Refresh Token, digest, PHC hash, and native database text.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `go test ./examples/identity/internal/http -count=1`
 
 Expected: compilation fails because the HTTP package does not exist.
 
-- [ ] **Step 3: Implement routes and bounded decoding**
+- [x] **Step 3: Implement routes and bounded decoding**
 
 Define handler-owned interfaces containing only the methods used from Tasks 10-11, then construct explicitly:
 
@@ -978,7 +978,7 @@ Use `http.MaxBytesReader` at 64 KiB, `json.Decoder.DisallowUnknownFields`, and r
 
 Compose middleware per route: Authentication for `/me`, `logout-all`, and every management endpoint; `users.read`, `users.write`, `roles.read`, and `permissions.read` exactly as specified. Use `gintransport.Abort` for all service errors.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
