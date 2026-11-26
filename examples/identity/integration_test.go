@@ -62,6 +62,28 @@ type integrationDatabase struct {
 	cleanup  func()
 }
 
+type tailBuffer struct {
+	mu    sync.Mutex
+	data  []byte
+	limit int
+}
+
+func (b *tailBuffer) Write(value []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.data = append(b.data, value...)
+	if len(b.data) > b.limit {
+		b.data = append(b.data[:0], b.data[len(b.data)-b.limit:]...)
+	}
+	return len(value), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.data)
+}
+
 // TestIdentityProductionContracts runs the same observable contract against
 // both production SQL dialects. It deliberately skips when no disposable
 // database is configured; the report records that limitation rather than
@@ -380,17 +402,26 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 	command := exec.Command(binary)
 	command.Dir = root
 	command.Env = env
-	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
+	stdout, stderr := &tailBuffer{limit: 8 << 10}, &tailBuffer{limit: 8 << 10}
+	command.Stdout = stdout
+	command.Stderr = stderr
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
+	waitDone := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = command.Wait()
+		close(waitDone)
+	}()
 	t.Cleanup(func() {
 		if command.Process != nil {
 			_ = command.Process.Kill()
 		}
-		_ = command.Wait()
+		select {
+		case <-waitDone:
+		case <-time.After(2 * time.Second):
+		}
 	})
 	baseURL := "http://" + address
 	client := &http.Client{Timeout: 2 * time.Second}
@@ -409,11 +440,9 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 	}
 	if !ready {
 		_ = command.Process.Kill()
-		wait := make(chan error, 1)
-		go func() { wait <- command.Wait() }()
 		select {
-		case waitErr := <-wait:
-			t.Fatalf("identity server readiness timeout (exit=%v); output: %s", waitErr, boundedProcessOutput(&stdout, &stderr))
+		case <-waitDone:
+			t.Fatalf("identity server readiness timeout (exit=%v); output: %s", waitErr, boundedProcessOutput(stdout, stderr))
 		case <-time.After(2 * time.Second):
 			t.Fatal("identity server readiness timeout; child did not exit within 2s, output unavailable")
 		}
@@ -439,12 +468,10 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	wait := make(chan error, 1)
-	go func() { wait <- command.Wait() }()
 	select {
-	case err := <-wait:
-		if err != nil {
-			t.Fatalf("identity server SIGTERM exit: %v; output: %s%s", err, stdout.String(), stderr.String())
+	case <-waitDone:
+		if waitErr != nil {
+			t.Fatalf("identity server SIGTERM exit: %v; output: %s", waitErr, boundedProcessOutput(stdout, stderr))
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("identity server did not shut down after SIGTERM")
@@ -458,7 +485,7 @@ func responseStatus(response *http.Response) any {
 	return response.StatusCode
 }
 
-func boundedProcessOutput(stdout, stderr *bytes.Buffer) string {
+func boundedProcessOutput(stdout, stderr *tailBuffer) string {
 	const maxOutput = 4096
 	combined := stdout.String() + stderr.String()
 	if len(combined) > maxOutput {
