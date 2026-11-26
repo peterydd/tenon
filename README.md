@@ -119,6 +119,37 @@ go test -tags=integration ./database/migrate ./observability/... -count=1
 
 External credentials remain caller-owned and are never printed by Tenon. Use disposable databases only; the integration suites create and drop schema objects.
 
+## Identity example
+
+The Identity reference application uses the same explicit migration lifecycle, with MySQL as the default production dialect and PostgreSQL as a supported alternative. SQLite remains CGO-free and is intended for local, test, and single-process use only. Run the commands in this order against an empty database:
+
+```bash
+export TENON_DATABASE_DIALECT=mysql
+export TENON_DATABASE_DSN='tenon:password@tcp(127.0.0.1:3306)/tenon?parseTime=true&loc=UTC'
+go run ./examples/identity/migrate up
+export TENON_BOOTSTRAP_ADMIN_EMAIL='admin@example.test'
+export TENON_BOOTSTRAP_ADMIN_PASSWORD='replace-with-a-12-byte-minimum-password'
+go run ./examples/identity/bootstrap
+go run ./examples/identity/server
+```
+
+`server` performs only a read-only schema check. It never runs migrations, creates users, or resets bootstrap credentials. `bootstrap` requires the schema to be current and conflicts when the normalized email already exists. Use `go run ./examples/identity/migrate status|version|down` for explicit migration operations.
+
+Access Tokens default to 15 minutes and Refresh Families to an absolute 30 days. Clients own token storage; the example intentionally provides no Cookie sessions or CSRF/browser flow. Authorization is live: each protected request resolves current user status, session Family status, roles, and permissions. Logout revokes one Family; logout-all and disabling a user revoke all Families; reusing a rotated Refresh Token revokes its Family. The catalog contains only the fixed `admin` role and `users.read`, `users.write`, `roles.read`, and `permissions.read` permissions. There is no public registration or password-recovery flow. The built-in limiter is bounded and single-process; clustered deployments must inject a distributed `auth.AttemptLimiter`.
+
+Generate an Ed25519 key pair outside the application, then provide strict standard-Base64 private-key bytes and a JSON map of trusted public-key bytes. The active `kid` must be present in the public-key map; rotation is additive: publish the new public key, switch `TENON_AUTH_ACTIVE_KID`, then remove the old key only after its Access Tokens expire.
+
+Identity production-dialect contracts use disposable MySQL 8.4 and PostgreSQL 17 services. External DSNs are preferred and must point to empty databases that the test can migrate and roll back:
+
+```bash
+export TENON_TEST_MYSQL_DSN='tenon:password@tcp(127.0.0.1:13306)/tenon?parseTime=true&loc=UTC'
+export TENON_TEST_POSTGRES_DSN='host=127.0.0.1 port=15432 user=tenon password=password dbname=tenon sslmode=disable'
+go test -tags=integration ./examples/identity -count=1
+go test -race -tags=integration ./examples/identity -count=1
+```
+
+Without external DSNs the suite uses Testcontainers when Docker is reachable. On macOS, `container image ls` is the runtime probe for Apple `container`; start its container system first and export DSNs for the resulting ports. If neither service is available, the build-tagged tests skip with the exact runtime error; they do not claim MySQL/PostgreSQL coverage.
+
 ## Packages
 
 | Package | Responsibility |
