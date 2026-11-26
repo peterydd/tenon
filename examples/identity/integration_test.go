@@ -408,7 +408,15 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !ready {
-		t.Fatal("identity server readiness timeout")
+		_ = command.Process.Kill()
+		wait := make(chan error, 1)
+		go func() { wait <- command.Wait() }()
+		select {
+		case waitErr := <-wait:
+			t.Fatalf("identity server readiness timeout (exit=%v); output: %s", waitErr, boundedProcessOutput(&stdout, &stderr))
+		case <-time.After(2 * time.Second):
+			t.Fatal("identity server readiness timeout; child did not exit within 2s, output unavailable")
+		}
 	}
 	response, err := client.Get(baseURL + "/livez")
 	if err != nil || response.StatusCode != http.StatusOK {
@@ -448,6 +456,15 @@ func responseStatus(response *http.Response) any {
 		return "none"
 	}
 	return response.StatusCode
+}
+
+func boundedProcessOutput(stdout, stderr *bytes.Buffer) string {
+	const maxOutput = 4096
+	combined := stdout.String() + stderr.String()
+	if len(combined) > maxOutput {
+		combined = combined[len(combined)-maxOutput:]
+	}
+	return combined
 }
 
 func assertIdentityHTTPContract(t *testing.T, authService *service.AuthService, users *service.UserService, repo *repository.Repository, tokenManager *token.Manager) {
