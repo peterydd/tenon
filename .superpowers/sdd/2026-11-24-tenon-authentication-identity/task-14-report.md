@@ -21,6 +21,7 @@ Before this task there was no Identity integration contract source under `exampl
 - The actual server command starts only after the real migration/schema check, serves liveness/readiness/metrics, and exits cleanly after SIGTERM; a host listener denial is reported as an environment skip.
 - Invalid role replacement is rejected and the prior role assignment remains unchanged.
 - Runtime probes use `exec.CommandContext` with 3-second Docker and 5-second Apple `container` deadlines.
+- Server lifecycle subprocess stdout and stderr use separate buffers; diagnostic output is combined only after process exit.
 - Concurrent reuse of one refresh token produces one rotation and one replay, revoking the Family while leaving the second Family valid.
 - Disabled users become unresolvable, logout-all revokes every administrator Family, and expired Families/children are purged.
 - README documents explicit migrate -> bootstrap -> server startup, key rotation, token and RBAC boundaries, external DSNs, Testcontainers, and Apple `container` probing.

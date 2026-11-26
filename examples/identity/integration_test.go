@@ -380,9 +380,9 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 	command := exec.Command(binary)
 	command.Dir = root
 	command.Env = env
-	var output bytes.Buffer
-	command.Stdout = &output
-	command.Stderr = &output
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !ready {
-		t.Fatalf("identity server readiness timeout: %s", output.String())
+		t.Fatal("identity server readiness timeout")
 	}
 	response, err := client.Get(baseURL + "/livez")
 	if err != nil || response.StatusCode != http.StatusOK {
@@ -436,7 +436,7 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 	select {
 	case err := <-wait:
 		if err != nil {
-			t.Fatalf("identity server SIGTERM exit: %v", err)
+			t.Fatalf("identity server SIGTERM exit: %v; output: %s%s", err, stdout.String(), stderr.String())
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("identity server did not shut down after SIGTERM")
