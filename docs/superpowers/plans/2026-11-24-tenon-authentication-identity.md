@@ -1011,7 +1011,7 @@ git commit -m "feat(identity): add JSON API"
 - Consumes: every Phase 1-4 public API, environment configuration, embedded migrations, OS signals, and safe output writers.
 - Produces: three runnable commands with MySQL default, explicit PostgreSQL/SQLite selection, no implicit migration/bootstrap, health/metrics, and graceful shutdown.
 
-- [ ] **Step 1: Write failing configuration and command tests**
+- [x] **Step 1: Write failing configuration and command tests**
 
 Configuration tests require:
 
@@ -1030,17 +1030,17 @@ TENON_BOOTSTRAP_ADMIN_PASSWORD      (bootstrap only)
 
 Reject missing/invalid values with static messages that omit supplied secrets. Verify the active public key matches the private key. Migration accepts exactly `up|down|status|version`; bootstrap accepts no arguments, requires explicit migrated schema, creates one admin, rejects a duplicate without reset, and never writes credentials. Server startup with missing/pending schema fails without mutation. A migrated schema with no administrator may start but must not create one; after explicit bootstrap it serves authenticated administration flows and exits zero on SIGTERM.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `CGO_ENABLED=0 go test ./examples/identity/... -count=1`
 
 Expected: compilation fails because commands and shared application config do not exist.
 
-- [ ] **Step 3: Implement safe shared configuration**
+- [x] **Step 3: Implement safe shared configuration**
 
 Decode strict standard Base64 private/public key bytes and strict JSON key maps with unknown/trailing input rejection. Return parsed `gorm.Dialector`, `migrate.Dialect`, directory, `token.Config`, and durations without retaining raw environment strings. MySQL must use `mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})`; validate PostgreSQL DSNs with `pgx.ParseConfig` before `postgres.Open`; SQLite uses `glebarez/sqlite`.
 
-- [ ] **Step 4: Implement the three explicit commands**
+- [x] **Step 4: Implement the three explicit commands**
 
 Migration mirrors the existing database example but selects Identity migrations. Bootstrap starts the database, constructs a schema Checker, runs `Check`, constructs Hasher/Repository/UserService, and calls `BootstrapAdmin`; it does not run migrations. The server wires telemetry, database, Checker, health, HTTP/Auth metrics, Hasher, Token Manager, memory limiter with a documented single-process boundary, Repository, both services, middleware, handlers, readiness shutdown, and `app.New` in correct lifecycle order.
 
