@@ -117,6 +117,20 @@ func TestRejectsOversizedEncodedFieldsBeforeDecode(t *testing.T) {
 	}
 }
 
+func TestRejectsOversizedPHCInputBeforeParsing(t *testing.T) {
+	h, err := password.New(password.Config{Memory: 8192, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := strings.Repeat("$", 1<<20)
+	if ok, err := h.Verify("secret", encoded); err == nil || ok || !strings.Contains(err.Error(), "PHC input too long") {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if _, err := h.NeedsRehash(encoded); err == nil || !strings.Contains(err.Error(), "PHC input too long") {
+		t.Fatalf("oversized PHC input error = %v", err)
+	}
+}
+
 func TestDefaultConfig(t *testing.T) {
 	if got := password.DefaultConfig(); got != (password.Config{Memory: 65536, Iterations: 3, Parallelism: 2, SaltLength: 16, KeyLength: 32}) {
 		t.Fatalf("config=%+v", got)

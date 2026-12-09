@@ -16,7 +16,10 @@ import (
 var (
 	errInvalidConfig = errors.New("invalid password hashing configuration")
 	errInvalidRandom = errors.New("invalid random source")
+	errPHCTooLong    = errors.New("PHC input too long")
 )
+
+const maxPHCEncodedLength = 512
 
 // Hasher hashes and verifies passwords using Argon2id.
 type Hasher struct {
@@ -79,6 +82,9 @@ type parsed struct {
 
 func parse(encoded string) (parsed, error) {
 	var p parsed
+	if len(encoded) > maxPHCEncodedLength {
+		return p, errPHCTooLong
+	}
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v=19" {
 		return p, errors.New("invalid PHC format")
