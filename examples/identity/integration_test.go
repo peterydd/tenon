@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -59,6 +60,7 @@ type integrationDatabase struct {
 	database *gormdb.Database
 	dialect  migrate.Dialect
 	dsn      string
+	resetOK  bool
 	cleanup  func()
 }
 
@@ -104,6 +106,12 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	db := contract.database
+	if !contract.resetOK {
+		t.Fatal("identity integration requires an explicitly disposable database")
+	}
+	if err := resetIdentityDatabase(ctx, db.GORM()); err != nil {
+		t.Fatalf("reset disposable Identity schema: %v", err)
+	}
 	runner, err := migrate.NewRunner(db.SQL(), contract.dialect, migrations.FS, string(contract.dialect))
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +130,6 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 		t.Fatalf("schema checker rejected migrated database: %v", err)
 	}
 	assertIdentitySchema(t, ctx, db.GORM())
-	assertIdentityConstraints(t, ctx, db.GORM())
 
 	// An applied migration that is not in the source set must be rejected, and
 	// Checker must not mutate that metadata while doing so.
@@ -136,10 +143,10 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 		t.Fatal(err)
 	}
 
-	repo, users, authService, tokenManager := newIdentityServices(t, db.GORM())
+	repo, users, authService, tokenManager, hasher := newIdentityServices(t, db.GORM())
 	admin, err := users.BootstrapAdmin(ctx, "Admin@Example.Test", "integration password")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("bootstrap admin: %v; cause chain: %s", err, integrationErrorCauses(err))
 	}
 	if admin.Email != "admin@example.test" || len(admin.Roles) != 1 || admin.Roles[0].Key != "admin" {
 		t.Fatalf("bootstrap result = %+v", admin)
@@ -238,8 +245,21 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 		t.Fatal("current-session logout left Family resolvable")
 	}
 
-	// Two concurrent rotations of one token are coordinated by the repository;
-	// exactly one can commit and the replay then revokes the entire Family.
+	// Two repository instances model separate server processes. Database row
+	// locks must allow exactly one rotation to commit and then revoke the Family
+	// when the other process observes the replay.
+	repo2, err := repository.New(db.GORM())
+	if err != nil {
+		t.Fatal(err)
+	}
+	limiter2, err := limit.NewMemory(limit.Config{CombinationLimit: 100, SourceLimit: 100, Window: time.Minute, MaxEntries: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authService2, err := service.NewAuthService(repo2, hasher, tokenManager, limiter2, auth.NopRecorder{}, service.AuthConfig{FamilyTTL: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
 	type refreshResult struct {
 		pair service.TokenPair
 		err  error
@@ -252,7 +272,11 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 		go func() {
 			defer group.Done()
 			<-start
-			pair, rotateErr := authService.Refresh(ctx, first.RefreshToken)
+			service := authService
+			if i == 1 {
+				service = authService2
+			}
+			pair, rotateErr := service.Refresh(ctx, first.RefreshToken)
 			results <- refreshResult{pair: pair, err: rotateErr}
 		}()
 	}
@@ -344,6 +368,7 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 		t.Fatalf("expired child rows=%d err=%v", tokenRows, err)
 	}
 
+	assertIdentityConstraints(t, ctx, gormHandle)
 	if err := runner.DownTo(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -351,6 +376,30 @@ func runIdentityContract(t *testing.T, contract integrationDatabase) {
 		t.Fatal("schema checker accepted rolled-back schema")
 	}
 	assertIdentityTablesAbsent(t, ctx, gormHandle, contract.dialect)
+}
+
+func integrationErrorCauses(err error) string {
+	var causes []string
+	for depth := 0; err != nil && depth < 12; depth++ {
+		causes = append(causes, fmt.Sprintf("%T: %v", err, err))
+		err = errors.Unwrap(err)
+	}
+	return strings.Join(causes, " <- ")
+}
+
+func resetIdentityDatabase(ctx context.Context, db *gorm.DB) error {
+	if ctx == nil || db == nil {
+		return errors.New("identity integration reset dependencies are required")
+	}
+	for _, table := range []string{"refresh_tokens", "token_families", "role_permissions", "user_roles", "permissions", "roles", "users", "goose_db_version"} {
+		migrator := db.WithContext(ctx).Migrator()
+		if migrator.HasTable(table) {
+			if err := migrator.DropTable(table); err != nil {
+				return fmt.Errorf("drop Identity table %s: %w", table, err)
+			}
+		}
+	}
+	return nil
 }
 
 func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
@@ -430,7 +479,7 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 	for time.Now().Before(deadline) {
 		response, requestErr := client.Get(baseURL + "/readyz")
 		if requestErr == nil {
-			_ = response.Body.Close()
+			drainAndCloseResponse(t, response)
 			if response.StatusCode == http.StatusOK {
 				ready = true
 				break
@@ -450,20 +499,20 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 	response, err := client.Get(baseURL + "/livez")
 	if err != nil || response.StatusCode != http.StatusOK {
 		if response != nil {
-			_ = response.Body.Close()
+			drainAndCloseResponse(t, response)
 		}
 		t.Fatalf("identity server did not become live: status=%v err=%v", responseStatus(response), err)
 	}
-	_ = response.Body.Close()
+	drainAndCloseResponse(t, response)
 	for _, path := range []string{"/readyz", "/metrics"} {
 		response, err := client.Get(baseURL + path)
 		if err != nil || response.StatusCode != http.StatusOK {
 			if response != nil {
-				_ = response.Body.Close()
+				drainAndCloseResponse(t, response)
 			}
 			t.Fatalf("identity server %s status=%v err=%v", path, responseStatus(response), err)
 		}
-		_ = response.Body.Close()
+		drainAndCloseResponse(t, response)
 	}
 	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -475,6 +524,19 @@ func assertIdentityServerLifecycle(t *testing.T, contract integrationDatabase) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("identity server did not shut down after SIGTERM")
+	}
+}
+
+func drainAndCloseResponse(t *testing.T, response *http.Response) {
+	t.Helper()
+	if response == nil || response.Body == nil {
+		return
+	}
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		t.Errorf("read HTTP response body: %v", err)
+	}
+	if err := response.Body.Close(); err != nil {
+		t.Errorf("close HTTP response body: %v", err)
 	}
 }
 
@@ -654,7 +716,7 @@ func loginPayloadRefresh(body []byte) string {
 	return payload.RefreshToken
 }
 
-func newIdentityServices(t *testing.T, gormDB *gorm.DB) (*repository.Repository, *service.UserService, *service.AuthService, *token.Manager) {
+func newIdentityServices(t *testing.T, gormDB *gorm.DB) (*repository.Repository, *service.UserService, *service.AuthService, *token.Manager, *password.Hasher) {
 	t.Helper()
 	repo, err := repository.New(gormDB)
 	if err != nil {
@@ -686,7 +748,7 @@ func newIdentityServices(t *testing.T, gormDB *gorm.DB) (*repository.Repository,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return repo, users, authService, tokens
+	return repo, users, authService, tokens, hasher
 }
 
 func assertIdentitySchema(t *testing.T, ctx context.Context, db *gorm.DB) {
@@ -732,9 +794,9 @@ func assertIdentitySchema(t *testing.T, ctx context.Context, db *gorm.DB) {
 	}
 	var seeds []struct {
 		ID  string `gorm:"column:id"`
-		Key string `gorm:"column:key"`
+		Key string `gorm:"column:permission_key"`
 	}
-	if err := db.WithContext(ctx).Raw("SELECT id, " + roleKeyColumn + " AS key FROM permissions ORDER BY id").Scan(&seeds).Error; err != nil {
+	if err := db.WithContext(ctx).Raw("SELECT id, " + roleKeyColumn + " AS permission_key FROM permissions ORDER BY id").Scan(&seeds).Error; err != nil {
 		t.Fatal(err)
 	}
 	wantSeeds := []struct{ id, key string }{
@@ -920,9 +982,14 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 	var dialector gorm.Dialector
 	var dsn string
 	var cleanup func()
+	resetOK := false
 	switch dialect {
 	case migrate.DialectMySQL:
 		if envDSN := os.Getenv("TENON_TEST_MYSQL_DSN"); envDSN != "" {
+			if os.Getenv("TENON_TEST_RESET_DB") != "1" {
+				t.Skip("external MySQL DSN requires TENON_TEST_RESET_DB=1 and a disposable database")
+			}
+			resetOK = true
 			dsn = envDSN
 			dialector = mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 			cleanup = func() {}
@@ -939,6 +1006,7 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 				}
 				dsn = containerDSN
 				dialector = mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
+				resetOK = true
 				cleanup = func() { testcontainers.CleanupContainer(t, container) }
 			} else {
 				t.Skipf("MySQL integration requires TENON_TEST_MYSQL_DSN, Docker/Testcontainers, or a started Apple container runtime (%s)", appleContainerStatus())
@@ -946,6 +1014,10 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 		}
 	case migrate.DialectPostgres:
 		if envDSN := os.Getenv("TENON_TEST_POSTGRES_DSN"); envDSN != "" {
+			if os.Getenv("TENON_TEST_RESET_DB") != "1" {
+				t.Skip("external PostgreSQL DSN requires TENON_TEST_RESET_DB=1 and a disposable database")
+			}
+			resetOK = true
 			dsn = envDSN
 			var err error
 			dialector, err = externalPostgresDialector(dsn)
@@ -966,6 +1038,7 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 				}
 				dsn = containerDSN
 				dialector = postgres.Open(dsn)
+				resetOK = true
 				cleanup = func() { testcontainers.CleanupContainer(t, container) }
 			} else {
 				t.Skipf("PostgreSQL integration requires TENON_TEST_POSTGRES_DSN, Docker/Testcontainers, or a started Apple container runtime (%s)", appleContainerStatus())
@@ -990,7 +1063,7 @@ func openIntegrationDatabase(t *testing.T, dialect migrate.Dialect) integrationD
 		cleanup()
 		t.Fatal(err)
 	}
-	return integrationDatabase{database: database, dialect: dialect, dsn: dsn, cleanup: cleanup}
+	return integrationDatabase{database: database, dialect: dialect, dsn: dsn, resetOK: resetOK, cleanup: cleanup}
 }
 
 func externalPostgresDialector(dsn string) (gorm.Dialector, error) {

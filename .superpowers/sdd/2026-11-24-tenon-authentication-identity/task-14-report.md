@@ -2,7 +2,7 @@
 
 ## Scope
 
-Added the build-tagged shared Identity contract at `examples/identity/integration_test.go` and documented disposable MySQL/PostgreSQL execution in `README.md`. The contract prefers caller-owned external DSNs, falls back to Testcontainers when Docker is reachable, probes Apple `container image ls`, and skips with the exact runtime error when no service is available.
+Added the build-tagged shared Identity contract at `examples/identity/integration_test.go` and documented disposable MySQL/PostgreSQL execution in `README.md`. The contract prefers caller-owned external DSNs only with `TENON_TEST_RESET_DB=1`, falls back to fresh Testcontainers when Docker is reachable, probes Apple `container image ls`, and skips with the exact runtime error when no service is available.
 
 ## RED
 
@@ -22,34 +22,36 @@ Before this task there was no Identity integration contract source under `exampl
 - Invalid role replacement is rejected and the prior role assignment remains unchanged.
 - Runtime probes use `exec.CommandContext` with 3-second Docker and 5-second Apple `container` deadlines.
 - Server lifecycle subprocess stdout and stderr use separate buffers; diagnostic output is combined only after process exit.
-- Concurrent reuse of one refresh token produces one rotation and one replay, revoking the Family while leaving the second Family valid.
+- Server lifecycle requests drain their response bodies before closing them, so the shutdown assertion tests graceful server exit without leaving unread client responses.
+- Permission seed queries use the non-reserved `permission_key` alias, and constraint fixtures run after fixed-catalog/service assertions to avoid contaminating catalog counts.
+- Repeated runs reset only `refresh_tokens`, `token_families`, `role_permissions`, `user_roles`, `permissions`, `roles`, `users`, and `goose_db_version`; external DSNs require explicit `TENON_TEST_RESET_DB=1` opt-in and disposable databases.
+- Concurrent reuse of one refresh token through two independent Repository instances produces one rotation and one replay, revoking the Family while leaving the second Family valid.
 - Disabled users become unresolvable, logout-all revokes every administrator Family, and expired Families/children are purged.
 - README documents explicit migrate -> bootstrap -> server startup, key rotation, token and RBAC boundaries, external DSNs, Testcontainers, and Apple `container` probing.
 
 ## Verification
 
 ```text
-GOCACHE=$(mktemp -d /tmp/tenon-gocache.XXXXXX) CGO_ENABLED=0 go test ./examples/identity/... -count=1  PASS
-GOCACHE=$(mktemp -d /tmp/tenon-gocache.XXXXXX) go test -tags=integration ./examples/identity -run '^$' -count=1  PASS (tagged compile)
-GOCACHE=$(mktemp -d /tmp/tenon-gocache.XXXXXX) go test -race -tags=integration ./examples/identity -count=1 -v  PASS (both dialect subtests skipped)
-GOCACHE=$(mktemp -d /tmp/tenon-gocache.XXXXXX) go vet ./...  PASS
-gofmt -d examples/identity/integration_test.go  CLEAN
-git diff --check  CLEAN
+CGO_ENABLED=0 go test ./examples/identity/... -count=1  PASS
+go test -tags=integration ./examples/identity -count=1  PASS (MySQL 8.4 and PostgreSQL 17)
+go test -race -tags=integration ./examples/identity -count=1  PASS (MySQL 8.4 and PostgreSQL 17)
+go test -tags=integration ./database/migrate -count=2  PASS (MySQL 8.4 and PostgreSQL 17)
+go test -race ./... -count=1  PASS
+CGO_ENABLED=0 go test ./... -count=1  PASS
+go vet ./...  PASS
+go mod tidy -diff  PASS
+test -z "$(gofmt -l .)"  PASS
+git diff --check  PASS
 ```
 
-The race-tagged invocation compiled all server/API/schema assertions, but the actual MySQL/PostgreSQL test bodies and server lifecycle subtest did not run because both dialects were skipped before setup. No assertion from this fix round is represented as runtime-verified against a production database.
+The production-dialect contracts ran against fresh, dedicated Apple Container instances (`mysql:8.4` and `postgres:17`) with empty `tenon` databases and `TENON_TEST_RESET_DB=1`. MySQL's actual server lifecycle initially showed an intermittent HTTP shutdown deadline. The cause was the contract closing response bodies without reading them; after draining each lifecycle response, the MySQL contract passed three consecutive runs with the original redacted server error path. The full MySQL/PostgreSQL contract then passed in both standard and race modes. No production server error handling was changed.
 
-The exact runtime limitation was:
+The temporary database instances were created specifically for this run and contained no user data. Credentials and DSNs are intentionally omitted from this report.
 
-```text
-container image ls: Error: The operation couldn’t be completed. Operation not permitted
-docker: command not found
-TENON_TEST_MYSQL_DSN: unset
-TENON_TEST_POSTGRES_DSN: unset
-```
+## Post-review verification
 
-Therefore this run does not claim MySQL/PostgreSQL execution, nor server/database lifecycle coverage. To obtain GREEN production-dialect evidence, provide disposable external DSNs or start Docker/Apple `container` and rerun `go test -race -tags=integration ./examples/identity -count=1`.
+The Task 15 review added a two-Repository-instance refresh race to the shared MySQL/PostgreSQL contract. After the review fixes, the complete integration contract passed against disposable MySQL 8.4 and PostgreSQL 17 containers. Both containers were stopped and removed after the run.
 
 ## Self-review
 
-The integration file is build-tagged and imports no SQLite-only dependencies. Database setup and probing commands use bounded contexts. The server lifecycle subtest starts the actual command only after a real database passes migrations and only skips if the host cannot bind a listener; when the database is unavailable, the enclosing dialect subtest skips before reaching it. Unit and CGO-free packages remain external-service-free. No production behavior, plan, or ledger files were modified.
+The integration file is build-tagged and imports no SQLite-only dependencies. Database setup and probing commands use bounded contexts. The server lifecycle subtest starts the actual command only after a real database passes migrations and only skips if the host cannot bind a listener; when the database is unavailable, the enclosing dialect subtest skips before reaching it. Unit and CGO-free packages remain external-service-free.

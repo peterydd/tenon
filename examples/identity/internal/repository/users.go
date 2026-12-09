@@ -172,7 +172,10 @@ func (r *Repository) ListRoles(ctx context.Context) ([]service.Role, error) {
 		return nil, err
 	}
 	var rows []model.Role
-	if err := r.db.WithContext(ctx).Order("key ASC, id ASC").Find(&rows).Error; err != nil {
+	if err := r.db.WithContext(ctx).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).
+		Find(&rows).Error; err != nil {
 		return nil, opError("list roles", err)
 	}
 	roles := make([]service.Role, 0, len(rows))
@@ -188,7 +191,10 @@ func (r *Repository) ListPermissions(ctx context.Context) ([]service.Permission,
 		return nil, err
 	}
 	var rows []model.Permission
-	if err := r.db.WithContext(ctx).Order("key ASC, id ASC").Find(&rows).Error; err != nil {
+	if err := r.db.WithContext(ctx).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).
+		Find(&rows).Error; err != nil {
 		return nil, opError("list permissions", err)
 	}
 	permissions := make([]service.Permission, 0, len(rows))
@@ -214,9 +220,13 @@ func (r *Repository) BootstrapAdmin(ctx context.Context, record service.UserCrea
 			return err
 		}
 		var admin model.Role
-		query := tx.Where("key = ?", role)
+		roleKey := clause.Eq{Column: clause.Column{Table: "roles", Name: "key"}, Value: role}
+		query := tx.Where(roleKey)
 		if role != "admin" {
-			query = tx.Where("id = ? OR key = ?", role, role)
+			query = tx.Where(clause.Or(
+				clause.Eq{Column: clause.Column{Table: "roles", Name: "id"}, Value: role},
+				roleKey,
+			))
 		}
 		if err := query.First(&admin).Error; err != nil {
 			return err
@@ -268,7 +278,12 @@ func (r *Repository) rolesForUser(ctx context.Context, userID string) ([]service
 
 func rolesForUserTx(tx *gorm.DB, userID string) ([]service.Role, error) {
 	var rows []model.Role
-	err := tx.Table("roles").Select("roles.id, roles.key, roles.name, roles.description").Joins("JOIN user_roles ON user_roles.role_id = roles.id").Where("user_roles.user_id = ?", userID).Order("roles.key ASC, roles.id ASC").Find(&rows).Error
+	err := tx.Table("roles").
+		Joins("JOIN user_roles ON user_roles.role_id = roles.id").
+		Where("user_roles.user_id = ?", userID).
+		Order(clause.OrderByColumn{Column: clause.Column{Table: "roles", Name: "key"}}).
+		Order(clause.OrderByColumn{Column: clause.Column{Table: "roles", Name: "id"}}).
+		Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}

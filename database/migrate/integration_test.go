@@ -6,11 +6,13 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"github.com/jackc/pgx/v5"
 	gormdb "github.com/peterydd/tenon/database/gorm"
 	"github.com/peterydd/tenon/database/migrate"
@@ -56,6 +58,9 @@ func TestMigrationIntegration(t *testing.T) {
 			defer cancel()
 			if err := database.Start(ctx); err != nil {
 				t.Fatal(err)
+			}
+			if err := resetMigrationIntegrationSchema(ctx, database.GORM()); err != nil {
+				t.Fatalf("reset migration test schema: %v", err)
 			}
 			runner, err := migrate.NewRunner(database.SQL(), dialect, integrationMigrations, "testdata/integration/"+string(dialect))
 			if err != nil {
@@ -169,6 +174,41 @@ func externalPostgresDialector(dsn string) (gorm.Dialector, error) {
 		return nil, errors.New("TENON_TEST_POSTGRES_DSN is invalid")
 	}
 	return postgres.Open(dsn), nil
+}
+
+func TestResetMigrationIntegrationSchemaDropsOnlyOwnedTables(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+t.TempDir()+"/migration-reset.db"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"goose_db_version", "contract_parents", "contract_children", "unrelated_table"} {
+		if err := db.Exec("CREATE TABLE " + table + " (id INTEGER PRIMARY KEY)").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for range 2 {
+		if err := resetMigrationIntegrationSchema(context.Background(), db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []string{"goose_db_version", "contract_parents", "contract_children"} {
+		if db.Migrator().HasTable(table) {
+			t.Errorf("migration integration table %s remains after reset", table)
+		}
+	}
+	if !db.Migrator().HasTable("unrelated_table") {
+		t.Fatal("reset removed unrelated table")
+	}
+}
+
+func resetMigrationIntegrationSchema(ctx context.Context, db *gorm.DB) error {
+	for _, table := range []string{"contract_children", "contract_parents", "goose_db_version"} {
+		if err := db.WithContext(ctx).Migrator().DropTable(table); err != nil {
+			return fmt.Errorf("drop migration integration table %s failed", table)
+		}
+	}
+	return nil
 }
 
 func assertIntegrationTable(t *testing.T, ctx context.Context, db *gorm.DB, dialect migrate.Dialect, table string, want int64) {

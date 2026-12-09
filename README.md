@@ -111,13 +111,13 @@ export TENON_TEST_POSTGRES_DSN='host=127.0.0.1 port=15432 user=tenon password=pa
 go test -tags=integration ./database/gorm -count=1
 ```
 
-The integration packages intentionally leave contract tables behind for inspection. Recreate both empty test databases before running `./database/migrate`, then run:
+The GORM integration suite leaves its contract tables behind for inspection. The migration integration suite drops only `contract_children`, `contract_parents`, and `goose_db_version` before each dialect run; unrelated tables are left untouched. External DSNs must point to disposable databases because these suites create and drop schema objects. Run:
 
 ```bash
 go test -tags=integration ./database/migrate ./observability/... -count=1
 ```
 
-External credentials remain caller-owned and are never printed by Tenon. Use disposable databases only; the integration suites create and drop schema objects.
+External credentials remain caller-owned and are never printed by Tenon. Use disposable databases only.
 
 ## Identity example
 
@@ -139,11 +139,12 @@ Access Tokens default to 15 minutes and Refresh Families to an absolute 30 days.
 
 Generate an Ed25519 key pair outside the application, then provide strict standard-Base64 private-key bytes and a JSON map of trusted public-key bytes. The active `kid` must be present in the public-key map; rotation is additive: publish the new public key, switch `TENON_AUTH_ACTIVE_KID`, then remove the old key only after its Access Tokens expire.
 
-Identity production-dialect contracts use disposable MySQL 8.4 and PostgreSQL 17 services. External DSNs are preferred and must point to empty databases that the test can migrate and roll back:
+Identity production-dialect contracts use disposable MySQL 8.4 and PostgreSQL 17 services. External DSNs must point to disposable databases. They are never reset unless `TENON_TEST_RESET_DB=1`; with opt-in, the suite drops only the Identity tables and `goose_db_version` before migration, leaving unrelated tables untouched:
 
 ```bash
 export TENON_TEST_MYSQL_DSN='tenon:password@tcp(127.0.0.1:13306)/tenon?parseTime=true&loc=UTC'
 export TENON_TEST_POSTGRES_DSN='host=127.0.0.1 port=15432 user=tenon password=password dbname=tenon sslmode=disable'
+export TENON_TEST_RESET_DB=1
 go test -tags=integration ./examples/identity -count=1
 go test -race -tags=integration ./examples/identity -count=1
 ```
