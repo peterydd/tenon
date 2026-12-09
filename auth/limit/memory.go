@@ -45,7 +45,7 @@ func NewMemory(config Config, options ...Option) (*Memory, error) {
 	return m, nil
 }
 
-// Allow reserves one failed login attempt, returning the remaining block time.
+// Allow reserves one login attempt against both failure buckets, returning the remaining block time.
 func (m *Memory) Allow(ctx context.Context, attempt auth.LoginAttempt) (time.Duration, error) {
 	if err := validateContextAttempt(ctx, attempt); err != nil {
 		return 0, err
@@ -91,7 +91,7 @@ func (m *Memory) Allow(ctx context.Context, attempt auth.LoginAttempt) (time.Dur
 	return 0, nil
 }
 
-// Success clears the combination bucket for a successful login.
+// Success releases a successful attempt's source reservation and clears its combination bucket.
 func (m *Memory) Success(ctx context.Context, attempt auth.LoginAttempt) error {
 	if err := validateContextAttempt(ctx, attempt); err != nil {
 		return err
@@ -99,9 +99,19 @@ func (m *Memory) Success(ctx context.Context, attempt auth.LoginAttempt) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	key := hashKey("combination", attempt.Email, attempt.Source)
 	m.mu.Lock()
-	delete(m.buckets, key)
+	now := m.now()
+	m.expire(now)
+	delete(m.buckets, hashKey("combination", attempt.Email, attempt.Source))
+	sourceKey := hashKey("source", attempt.Source, "")
+	if source, ok := m.buckets[sourceKey]; ok && source.count > 0 {
+		source.count--
+		if source.count == 0 {
+			delete(m.buckets, sourceKey)
+		} else {
+			m.buckets[sourceKey] = source
+		}
+	}
 	m.mu.Unlock()
 	return nil
 }

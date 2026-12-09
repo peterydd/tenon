@@ -13,7 +13,7 @@ type LoginAttempt struct {
 	Source string
 }
 
-// AttemptLimiter controls failed login attempts.
+// AttemptLimiter bounds pending login attempts and counts failures.
 type AttemptLimiter interface {
 	Allow(context.Context, LoginAttempt) (time.Duration, error)
 	Success(context.Context, LoginAttempt) error

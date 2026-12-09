@@ -58,7 +58,7 @@ func TestMemoryCombinationAndSourceLimits(t *testing.T) {
 	}
 }
 
-func TestMemorySuccessClearsCombinationOnlyAndExpiryRestores(t *testing.T) {
+func TestMemorySuccessClearsCombinationAndSourceCountsFailures(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(100, 0)}
 	m := testMemory(t, Config{Window: time.Minute, CombinationLimit: 1, SourceLimit: 2, MaxEntries: 100}, clock)
 	ctx := context.Background()
@@ -73,12 +73,32 @@ func TestMemorySuccessClearsCombinationOnlyAndExpiryRestores(t *testing.T) {
 	if _, err := m.Allow(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if retry, err := m.Allow(ctx, b); err != nil || retry <= 0 {
-		t.Fatalf("source must remain blocked retry=%v err=%v", retry, err)
+	if retry, err := m.Allow(ctx, b); err != nil || retry != 0 {
+		t.Fatalf("second source failure should be allowed retry=%v err=%v", retry, err)
+	}
+	if retry, err := m.Allow(ctx, auth.LoginAttempt{Email: "c@example.com", Source: "ip"}); err != nil || retry <= 0 {
+		t.Fatalf("third source failure should be blocked retry=%v err=%v", retry, err)
 	}
 	clock.Advance(time.Minute)
 	if retry, err := m.Allow(ctx, b); err != nil || retry != 0 {
 		t.Fatalf("expiry should restore retry=%v err=%v", retry, err)
+	}
+}
+
+func TestMemorySuccessfulLoginDoesNotConsumeSourceFailureLimit(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(100, 0)}
+	m := testMemory(t, Config{Window: time.Minute, CombinationLimit: 5, SourceLimit: 1, MaxEntries: 100}, clock)
+	ctx := context.Background()
+	first := auth.LoginAttempt{Email: "first@example.com", Source: "shared-source"}
+	if retry, err := m.Allow(ctx, first); err != nil || retry != 0 {
+		t.Fatalf("first login admission: retry=%v err=%v", retry, err)
+	}
+	if err := m.Success(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	second := auth.LoginAttempt{Email: "second@example.com", Source: "shared-source"}
+	if retry, err := m.Allow(ctx, second); err != nil || retry != 0 {
+		t.Fatalf("successful login consumed source failure limit: retry=%v err=%v", retry, err)
 	}
 }
 
