@@ -113,6 +113,7 @@ func TestAccessLogContainsBoundedRouteAndRequestID(t *testing.T) {
 	router.GET("/users/:id", func(c *gin.Context) { c.Status(http.StatusAccepted) })
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+	request.RemoteAddr = "203.0.113.42:1234"
 	request.Header.Set("X-Request-ID", "req-log")
 	router.ServeHTTP(recorder, request)
 
@@ -123,6 +124,9 @@ func TestAccessLogContainsBoundedRouteAndRequestID(t *testing.T) {
 	if entry["method"] != http.MethodGet || entry["route"] != "/users/:id" ||
 		entry["request_id"] != "req-log" || entry["status"] != float64(http.StatusAccepted) {
 		t.Fatalf("entry = %#v", entry)
+	}
+	if _, ok := entry["client_ip"]; ok || strings.Contains(output.String(), "203.0.113.42") {
+		t.Fatalf("access log contains client address: %s", output.String())
 	}
 }
 

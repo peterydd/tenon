@@ -24,7 +24,6 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 			slog.String("route", route),
 			slog.Int("status", c.Writer.Status()),
 			slog.Duration("duration", time.Since(started)),
-			slog.String("client_ip", c.ClientIP()),
 		)
 	}
 }
