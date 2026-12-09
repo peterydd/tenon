@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 func TestLoadRejectsMissingAndMalformedSecretsWithoutEchoingThem(t *testing.T) {
@@ -27,5 +29,37 @@ func TestLoadAcceptsStrictEd25519Configuration(t *testing.T) {
 	}
 	if _, err := Load(func(key string) string { return env[key] }, ModeServer); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSQLiteDatabaseEnablesForeignKeysOnApplicationConnections(t *testing.T) {
+	database, err := LoadDatabase(func(key string) string {
+		if key == "TENON_DATABASE_DIALECT" {
+			return "sqlite"
+		}
+		if key == "TENON_DATABASE_DSN" {
+			return ":memory:"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := gorm.Open(database.Dialector, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = connection.Close() })
+	var enabled int
+	if err := db.Raw("PRAGMA foreign_keys").Scan(&enabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	if enabled != 1 {
+		t.Fatalf("PRAGMA foreign_keys = %d, want 1", enabled)
 	}
 }

@@ -180,12 +180,23 @@ func LoadDatabase(getenv func(string) string) (Database, error) {
 		if strings.TrimSpace(dsn) == "" || strings.ContainsAny(dsn, "\x00\r\n") {
 			return Database{}, errors.New("database configuration is invalid")
 		}
-		database.Dialector = sqlite.Open(dsn)
+		database.Dialector = sqlite.Open(sqliteDSNWithForeignKeys(dsn))
 		database.MigrationDialect, database.MigrationDirectory = migrate.DialectSQLite, "sqlite"
 	default:
 		return Database{}, errors.New("TENON_DATABASE_DIALECT must be mysql, postgres or sqlite")
 	}
 	return database, nil
+}
+
+func sqliteDSNWithForeignKeys(dsn string) string {
+	separator := "?"
+	if strings.Contains(dsn, "?") {
+		separator = "&"
+		if strings.HasSuffix(dsn, "?") || strings.HasSuffix(dsn, "&") {
+			separator = ""
+		}
+	}
+	return dsn + separator + "_pragma=foreign_keys(1)"
 }
 
 func mysqlDialector(dsn string) gorm.Dialector {
