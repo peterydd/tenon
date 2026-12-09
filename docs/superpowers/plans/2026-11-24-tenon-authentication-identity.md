@@ -164,7 +164,7 @@ func IdentityFromContext(context.Context) (*Identity, bool)
 
 Permission strings contain 1 to 128 ASCII bytes and match dot-separated lowercase segments whose characters are `[a-z0-9_]`; require at least one dot. Sort and deduplicate once in `NewIdentity`, store a private map for exact lookup, and return copied sorted slices.
 
-Define the login-limiter contract so `Allow` atomically consumes an attempt and `Success` clears only the email+source bucket:
+Define the login-limiter contract so `Allow` atomically reserves an attempt in both failure buckets. Failed or interrupted attempts keep that reservation; `Success` releases the source reservation and clears the email+source failure bucket after session creation commits:
 
 ```go
 type LoginAttempt struct { Email, Source string }
@@ -485,7 +485,7 @@ func (m *Memory) Allow(context.Context, auth.LoginAttempt) (time.Duration, error
 func (m *Memory) Success(context.Context, auth.LoginAttempt) error
 ```
 
-Zero values default to 15 minutes, 5, 50, and 10,000 entries. Store only SHA-256 keys with distinct domain prefixes for combination/source buckets. Under one mutex, remove expired entries, check capacity, check both counters, and increment both atomically. When blocked, do not increment. `Success` deletes only the combination key. Never start a cleanup goroutine.
+Zero values default to 15 minutes, 5, 50, and 10,000 entries. Store only SHA-256 keys with distinct domain prefixes for combination/source buckets. Under one mutex, remove expired entries, check capacity, check both counters, and increment both atomically. When blocked, do not increment. `Success` decrements the source reservation by one and deletes the combination key; any previous failures in the source bucket remain counted. Never start a cleanup goroutine.
 
 - [x] **Step 4: Verify and commit**
 
@@ -1046,7 +1046,7 @@ Migration mirrors the existing database example but selects Identity migrations.
 
 Use `SetTrustedProxies(nil)` in the reference server. Terminal errors are fixed safe messages because DSNs and key parsers can carry secrets in native causes.
 
-- [ ] **Step 5: Verify SQLite binary workflow and commit**
+- [x] **Step 5: Verify SQLite binary workflow and commit**
 
 Run:
 
@@ -1078,7 +1078,7 @@ git commit -m "feat(identity): add runnable example"
 - Consumes: external `TENON_TEST_MYSQL_DSN`/`TENON_TEST_POSTGRES_DSN` or Testcontainers MySQL 8.4/PostgreSQL 17, the embedded migrations, Repository, services, and auth primitives.
 - Produces: shared production-dialect contracts and documented Apple `container` execution.
 
-- [ ] **Step 1: Write build-tagged shared integration contracts**
+- [x] **Step 1: Write build-tagged shared integration contracts**
 
 For each dialect, create an empty disposable database, apply Identity migrations, and run one shared contract that proves:
 
@@ -1093,7 +1093,7 @@ For each dialect, create an empty disposable database, apply Identity migrations
 
 Bound every operation with context timeouts and coordinate concurrency with channels rather than sleeps. Reuse Phase 3's safe external PostgreSQL DSN parser and external-DSN/Testcontainers fallback behavior.
 
-- [ ] **Step 2: Verify contracts on real databases**
+- [x] **Step 2: Verify contracts on real databases**
 
 Run:
 
@@ -1103,7 +1103,7 @@ go test -tags=integration ./examples/identity -count=1
 
 When Docker is unavailable, start `mysql:8.4` and `postgres:17` using Apple `container`, export the two existing external DSNs, recreate databases between destructive groups, and run the same test code. Provisioning can differ; database engines and assertions cannot.
 
-- [ ] **Step 3: Document usage and security boundaries**
+- [x] **Step 3: Document usage and security boundaries**
 
 Update README with:
 
@@ -1116,7 +1116,7 @@ Update README with:
 - MySQL default, PostgreSQL production option, SQLite local/test/single-process limitation;
 - safe external DSN integration commands.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run:
 
@@ -1164,7 +1164,7 @@ GOTOOLCHAIN=go1.26.0 go test ./... -count=1
 GOTOOLCHAIN=go1.27.0 go test ./... -count=1
 ```
 
-- [ ] **Step 2: Verify the security requirements directly**
+- [x] **Step 2: Verify the security requirements directly**
 
 Inspect source and behavior to confirm:
 
@@ -1183,11 +1183,11 @@ No Prometheus label accepts user-controlled identity, session, permission, addre
 
 Use targeted mutation/replay/concurrency behavior tests in addition to `rg`; source scans alone do not prove these properties.
 
-- [ ] **Step 3: Request independent whole-branch review**
+- [x] **Step 3: Request independent whole-branch review**
 
 Provide the reviewer the Phase 3 `main` base SHA, Phase 4 head SHA, this plan, and the authentication design spec. Require findings ordered Critical, Important, Minor with file:line references. Explicitly review cryptographic API use, JWT algorithm confusion, PHC resource exhaustion, refresh concurrency/replay commit semantics, authorization freshness, limiter bounds, schema constraints, secret leakage, and example lifecycle.
 
-Fix every verified Critical/Important finding with a focused RED/GREEN cycle and a separate commit. Record Minor findings and either fix them or document why deferral does not violate the spec.
+Fix every verified Critical/Important finding with a focused RED/GREEN cycle and a separate commit. Record Minor findings and either fix them or document why deferral does not violate the spec. The independent review found no Critical issues; all three Important findings and the PHC parser Minor finding were fixed and committed separately.
 
 - [ ] **Step 4: Re-run every gate after review fixes**
 
@@ -1207,6 +1207,8 @@ Commit:
 git add docs/superpowers/plans/2026-11-24-tenon-authentication-identity.md docs/superpowers/plans/2026-11-23-tenon-v0.1-roadmap.md
 git commit -m "docs: complete authentication and identity phase"
 ```
+
+Task 15 verification record: [2026-11-24-tenon-authentication-identity-task-15-report.md](./2026-11-24-tenon-authentication-identity-task-15-report.md). Phase 4 remains in verification until the exact Go 1.26.0/1.27.0 gates pass and review fixes can be committed.
 
 - [ ] **Step 6: Finish the development branch**
 
