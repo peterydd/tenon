@@ -40,12 +40,25 @@ The SQLite binary workflow verified server startup fails before migration, migra
 
 The focused log-redaction, limiter, SQLite-foreign-key, and PHC-length regression tests passed. The two disposable database containers were stopped and removed.
 
-## Remaining gates
+## Final clean-worktree verification
 
-- The exact Go 1.26.0 and Go 1.27.0 full test suites now pass.
-- Task 14 and the four review fixes are committed separately. The final post-commit quality and database gates must still be rerun from a clean worktree before Phase 4 can be marked complete.
-- The generated SQLite smoke database, test key files, logs, and three binaries were inspected and removed. Both disposable database containers were stopped and removed.
+The complete gate passed from a clean worktree after the implementation and review-fix commits:
 
-Review-fix commits: `d0c2551`, `6e48d8a`, `d225139`, `1e603f1`. Task 14 contract commit: `41231b4`.
+```text
+go test -race ./... -count=1  PASS
+CGO_ENABLED=0 go test ./... -count=1  PASS
+go vet ./...  PASS
+go mod tidy -diff  PASS
+gofmt -l .  (no files listed)
+git diff --check  PASS
+GOTOOLCHAIN=go1.26.0 go test ./... -count=1  PASS
+GOTOOLCHAIN=go1.27.0 go test ./... -count=1  PASS
+go test -tags=integration ./examples/identity -count=1  PASS (MySQL 8.4 and PostgreSQL 17)
+go test -tags=integration ./database/migrate -count=2  PASS (MySQL 8.4 and PostgreSQL 17)
+```
 
-Phase 4 remains in verification and is not marked complete.
+The CGO-free SQLite binary workflow also passed against a temporary database file, including pre-migration startup rejection, migration Up/Down, admin bootstrap, authenticated users and roles endpoints, refresh rotation/replay invalidation, and clean SIGTERM shutdown. Temporary binaries, key material, database files, logs, and database containers were removed after verification.
+
+Review-fix commits: `d0c2551`, `6e48d8a`, `d225139`, `1e603f1`. Task 14 contract commit: `41231b4`. Verification documentation checkpoint: `32edeaf`.
+
+Phase 4 exit criteria and all Task 15 verification gates passed.

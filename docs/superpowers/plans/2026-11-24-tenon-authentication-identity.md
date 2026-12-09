@@ -1146,7 +1146,7 @@ git commit -m "test(identity): add production database contracts"
 - Consumes: completed Phase 4 branch, exact supported toolchains, Apple container or Docker databases, design acceptance criteria, and the complete diff from `main`.
 - Produces: fresh verification evidence, independent security/code review with no Critical/Important findings, checked plan steps, and Phase 4 roadmap completion.
 
-- [ ] **Step 1: Run the complete quality gate from a clean worktree**
+- [x] **Step 1: Run the complete quality gate from a clean worktree**
 
 Run:
 
@@ -1189,11 +1189,11 @@ Provide the reviewer the Phase 3 `main` base SHA, Phase 4 head SHA, this plan, a
 
 Fix every verified Critical/Important finding with a focused RED/GREEN cycle and a separate commit. Record Minor findings and either fix them or document why deferral does not violate the spec. The independent review found no Critical issues; all three Important findings and the PHC parser Minor finding were fixed and committed separately.
 
-- [ ] **Step 4: Re-run every gate after review fixes**
+- [x] **Step 4: Re-run every gate after review fixes**
 
 Repeat Step 1 plus the real MySQL/PostgreSQL and SQLite binary workflows. Do not reuse pre-review evidence.
 
-- [ ] **Step 5: Mark Phase 4 complete and commit status**
+- [x] **Step 5: Mark Phase 4 complete and commit status**
 
 Only after all gates and review pass, check every completed plan step and add to the roadmap:
 
@@ -1208,7 +1208,7 @@ git add docs/superpowers/plans/2026-11-24-tenon-authentication-identity.md docs/
 git commit -m "docs: complete authentication and identity phase"
 ```
 
-Task 15 verification record: [2026-11-24-tenon-authentication-identity-task-15-report.md](./2026-11-24-tenon-authentication-identity-task-15-report.md). Phase 4 remains in verification until the exact Go 1.26.0/1.27.0 gates pass and review fixes can be committed.
+Task 15 verification record: [2026-11-24-tenon-authentication-identity-task-15-report.md](./2026-11-24-tenon-authentication-identity-task-15-report.md). All verification gates passed; branch integration remains a user choice in Step 6.
 
 - [ ] **Step 6: Finish the development branch**
 
